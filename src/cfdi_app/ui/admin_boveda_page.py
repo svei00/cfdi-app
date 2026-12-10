@@ -137,6 +137,13 @@ class AdminBovedaPage(QWidget):
         self.progress_bar.setTextVisible(True)
         layout.addWidget(self.progress_bar)
 
+        # Linea de estado de la verificacion SAT (oculta mientras no haya nada
+        # que decir). Su texto y color los pone MainWindow.
+        self.sat_status_label = QLabel("")
+        self.sat_status_label.setWordWrap(True)
+        self.sat_status_label.setVisible(False)
+        layout.addWidget(self.sat_status_label)
+
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setFrameShadow(QFrame.Sunken)

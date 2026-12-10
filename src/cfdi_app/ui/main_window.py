@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
         self.open_btn = self.admin_page.open_btn
         self.open_folder_btn = self.admin_page.open_folder_btn
         self.progress_bar = self.admin_page.progress_bar
+        self.sat_status_label = self.admin_page.sat_status_label
         self.results_view = self.admin_page.results_view
         self.log_view = self.admin_page.log_view
 
@@ -489,9 +490,16 @@ class MainWindow(QMainWindow):
             self.progress_bar.setRange(0, 1)
             self.progress_bar.setValue(1 if state in (AppState.DONE, AppState.ERROR) else 0)
             self.progress_bar.setFormat(ws.progress_format)
+            if self._status_busy:
+                # La verificacion SAT sigue corriendo: _apply_state no debe
+                # apagar su barra ni su etiqueta.
+                self.progress_bar.setRange(0, 0)
+                self.progress_bar.setFormat("Consultando al SAT…")
         else:
             self.progress_bar.setRange(0, 0)  # indeterminada hasta el primer avance real
             self.progress_bar.setFormat("Procesando…")
+            # Una carga nueva invalida cualquier mensaje del lote anterior.
+            self._mostrar_estado_sat("")
 
         self._update_save_filtered_enabled()
         self._refrescar_reportes()
@@ -685,6 +693,46 @@ class MainWindow(QMainWindow):
                 f"caché del SAT (columna Estado SAT). Pulsa «Verificar estatus "
                 f"SAT» para actualizar el resto.")
 
+    # Colores de la etiqueta de estatus SAT (par fondo/texto explicito, para
+    # que se lea igual en tema claro y oscuro).
+    _ESTILOS_ESTADO_SAT = {
+        "trabajando": ("#FFEB9C", "#9C6500"),
+        "ok": ("#C6EFCE", "#006100"),
+        "alerta": ("#FFC7CE", "#9C0006"),
+    }
+
+    def _mostrar_estado_sat(self, texto, nivel="trabajando"):
+        """Linea visible bajo la barra de progreso que dice que esta pasando
+        con la verificacion SAT. Texto vacio = ocultarla."""
+        etiqueta = self.sat_status_label
+        if not texto:
+            etiqueta.setVisible(False)
+            etiqueta.setText("")
+            return
+        fondo, color = self._ESTILOS_ESTADO_SAT[nivel]
+        etiqueta.setStyleSheet(
+            f"background-color: {fondo}; color: {color}; font-weight: bold; "
+            "padding: 6px; border-radius: 4px;")
+        etiqueta.setText(texto)
+        etiqueta.setVisible(True)
+
+    @staticmethod
+    def _texto_resumen_sat(resumen):
+        """(texto, nivel) con el resultado de la verificacion SAT."""
+        if resumen["error"] and not (resumen["vigente"] or resumen["cancelado"]
+                                     or resumen["no_encontrado"]):
+            return ("No se pudo consultar el SAT (sin conexión o sin "
+                    "respuesta). Pulsa «Verificar estatus SAT» para "
+                    "reintentar.", "alerta")
+        partes = [f"{resumen['vigente']} vigentes",
+                  f"{resumen['cancelado']} cancelados"]
+        if resumen["no_encontrado"]:
+            partes.append(f"{resumen['no_encontrado']} no encontrados")
+        if resumen["error"]:
+            partes.append(f"{resumen['error']} sin respuesta")
+        nivel = "alerta" if (resumen["cancelado"] or resumen["error"]) else "ok"
+        return "Estatus SAT verificado: " + " · ".join(partes), nivel
+
     def on_verify_sat_clicked(self):
         """Clic del usuario: re-verifica el estatus SAT del lote cargado."""
         self._iniciar_verificacion_sat(automatica=False)
@@ -712,6 +760,9 @@ class MainWindow(QMainWindow):
             else "\nVerificando estatus ante el SAT…")
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setFormat("Consultando al SAT…")
+        self._mostrar_estado_sat(
+            "Verificando ante el SAT si los CFDI están vigentes o cancelados… "
+            "Guardar y exportar se activan al terminar.")
 
         self._status_thread = QThread(self)
         self._status_worker = StatusWorker(records)
@@ -734,6 +785,10 @@ class MainWindow(QMainWindow):
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
             self.progress_bar.setFormat("SAT: %v / %m")
+            if self._state != AppState.PROCESSING:
+                self._mostrar_estado_sat(
+                    f"Verificando ante el SAT: {done} de {total} CFDI… "
+                    "Guardar y exportar se activan al terminar.")
 
     @Slot(object)
     def on_status_result(self, resumen):
@@ -741,6 +796,8 @@ class MainWindow(QMainWindow):
         # records viejos ya no se muestran; el nuevo lote se verifica aparte).
         if self._status_batch is not self._last_result:
             return
+        texto, nivel = self._texto_resumen_sat(resumen)
+        self._mostrar_estado_sat(texto, nivel)
         if self._status_automatica:
             self._log_resumen_automatico(resumen)
             self.results_view.set_result(self._last_result)
@@ -782,6 +839,10 @@ class MainWindow(QMainWindow):
     def on_status_error(self, message):
         self.append_log(f"\nERROR al verificar el estatus SAT: {message}")
         logger.error("StatusWorker fallo: %s", message)
+        if self._status_batch is self._last_result:
+            self._mostrar_estado_sat(
+                "No se pudo verificar el estatus SAT. Pulsa «Verificar "
+                "estatus SAT» para reintentar.", "alerta")
 
     @Slot()
     def _on_status_thread_finished(self):

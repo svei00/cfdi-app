@@ -223,5 +223,70 @@ class TestVerificacionAutomatica(_Base):
         self.assertIsNone(self.window._status_batch)
 
 
+class TestEtiquetaEstadoSat(_Base):
+    """La verificacion automatica no puede ser invisible: una etiqueta bajo la
+    barra de progreso dice que esta pasando y cual fue el resultado."""
+
+    def _cargar(self):
+        with patch.object(settings, "get_verificar_sat_al_cargar",
+                          return_value=True):
+            self.window.on_result(self.result)
+
+    def test_oculta_antes_de_cualquier_verificacion(self):
+        self.assertTrue(self.window.sat_status_label.isHidden())
+
+    def test_visible_mientras_verifica_y_resumen_al_terminar(self):
+        soltar = threading.Event()
+
+        def lento(records, cache, **kw):
+            soltar.wait(10)
+            records[0]["Estado SAT"] = "Cancelado"
+            return _resumen(vigente=len(records) - 1, cancelado=1,
+                            problemas=[("UUID-X", "Cancelado")])
+        with patch.object(sat_status, "verify_records", lento):
+            self._cargar()
+            etiqueta = self.window.sat_status_label
+            self.assertFalse(etiqueta.isHidden())
+            self.assertIn("Verificando ante el SAT", etiqueta.text())
+            soltar.set()
+            self.assertTrue(_esperar(lambda: not self.window._status_busy))
+        self.assertFalse(etiqueta.isHidden())
+        self.assertIn("Estatus SAT verificado", etiqueta.text())
+        self.assertIn("1 cancelados", etiqueta.text())
+
+    def test_muestra_el_avance_de_a_cuantos_van(self):
+        self.window._status_batch = self.window._last_result
+        self.window.on_status_progress(3, 12)
+        self.assertIn("3 de 12", self.window.sat_status_label.text())
+
+    def test_sin_red_dice_que_no_se_pudo_consultar(self):
+        with patch.object(sat_status.time, "sleep", lambda s: None):
+            self._cargar()
+            self.assertTrue(_esperar(lambda: not self.window._status_busy, 30))
+        texto = self.window.sat_status_label.text()
+        self.assertIn("No se pudo consultar el SAT", texto)
+
+    def test_si_el_worker_falla_la_etiqueta_lo_dice(self):
+        def roto(records, cache, **kw):
+            raise RuntimeError("boom")
+        with patch.object(sat_status, "verify_records", roto):
+            self._cargar()
+            self.assertTrue(_esperar(lambda: not self.window._status_busy))
+        self.assertIn("No se pudo verificar", self.window.sat_status_label.text())
+
+    def test_una_carga_nueva_borra_el_mensaje_del_lote_anterior(self):
+        with patch.object(sat_status, "verify_records",
+                          lambda r, c, **k: _resumen(vigente=len(r))):
+            self._cargar()
+            self.assertTrue(_esperar(lambda: not self.window._status_busy))
+        self.assertFalse(self.window.sat_status_label.isHidden())
+        self.window._apply_state(AppState.PROCESSING)
+        self.assertTrue(self.window.sat_status_label.isHidden())
+
+    def test_con_el_ajuste_off_no_aparece(self):
+        self.window.on_result(self.result)   # conftest: ajuste OFF
+        self.assertTrue(self.window.sat_status_label.isHidden())
+
+
 if __name__ == "__main__":
     unittest.main()
