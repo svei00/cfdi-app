@@ -24,6 +24,7 @@ ESTATUS_PARCIAL = "Cobro parcial"
 ESTATUS_POR_COBRAR = "Por cobrar"
 ESTATUS_CANCELADO = base.ESTATUS_CANCELADO
 ESTATUS_REP_FUERA = "REP de factura fuera del lote"
+ESTATUS_SIN_IMPORTE = base.ESTATUS_SIN_IMPORTE   # D62: total 0, no suma nada
 
 NIVEL = {
     ESTATUS_COBRADO: base.NIVEL_VERDE,
@@ -31,6 +32,7 @@ NIVEL = {
     ESTATUS_POR_COBRAR: base.NIVEL_AMBAR,
     ESTATUS_CANCELADO: base.NIVEL_ROJO,
     ESTATUS_REP_FUERA: base.NIVEL_AMBAR,
+    ESTATUS_SIN_IMPORTE: base.NIVEL_AMBAR,
 }
 
 _TOL = 0.005
@@ -87,7 +89,7 @@ def _registro_rep(p):
     bases = sum(_num(p.get(k)) for k in (
         "IVA 16 Base", "IVA 8 Base", "IVA Cero Base", "IVA Excento Base")) * f
     return {
-        "uuid_rep": str(p.get("UUID", "")).strip().upper(),
+        "uuid_rep": str(p.get("UUID CFDI") or p.get("UUID") or "").strip().upper(),
         "uuid_factura": str(p.get("IdDocumento Relacionado", "")).strip().upper(),
         "mes": base._mes_de(p.get("FechaPago")),
         "fecha": p.get("FechaPago"),
@@ -122,6 +124,9 @@ def construir_detalle(parsed_data_list, rfc_sujeto):
         if base.esta_cancelado(f):
             estatus, cobrado, iva_cob = ESTATUS_CANCELADO, 0.0, 0.0
             saldo = 0.0
+        elif abs(total) < _TOL:
+            estatus, cobrado, iva_cob = ESTATUS_SIN_IMPORTE, 0.0, 0.0
+            saldo = 0.0
         elif metodo == "PPD":
             propios = por_factura.get(uuid, [])
             cobrado = sum(r["pagado_mxn"] for r in propios)
@@ -146,7 +151,7 @@ def construir_detalle(parsed_data_list, rfc_sujeto):
         })
 
     for r in reps_v:
-        if r["uuid_factura"] in uuids_lote:
+        if r["uuid_factura"] in uuids_lote or abs(r["pagado_mxn"]) < _TOL:
             continue
         detalle.append({
             "mes": r["mes"], "uuid": r["uuid_rep"], "fecha": r["fecha"],
@@ -189,6 +194,8 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto):
         uuid = str(f.get("UUID", "")).strip().upper()
         tc = f.get("Tipo De Cambio", 1.0)
         total = base._a_mxn(f.get("Total"), tc)
+        if abs(total) < _TOL:
+            continue  # D62: sin importe
         fm = fila(base._mes_de(f.get("Fecha Emision")))
         if base._codigo(f.get("Metodo de Pago")) == "PPD":
             fm["ppd_facturado"] += total
@@ -201,6 +208,8 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto):
             fm["total_cobrado"] += total
 
     for r in reps_v:
+        if abs(r["pagado_mxn"]) < _TOL:
+            continue  # D62: sin importe
         # Un REP sobre una factura PUE del lote no es un cobro nuevo.
         if r["uuid_factura"] in uuids_lote and r["uuid_factura"] not in ppd_lote:
             continue
@@ -215,6 +224,8 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto):
             continue
         tc = nc.get("Tipo De Cambio", 1.0)
         total = base._a_mxn(nc.get("Total"), tc)
+        if abs(total) < _TOL:
+            continue
         fm = fila(base._mes_de(nc.get("Fecha Emision")))
         fm["nc_emitidas"] += total
         fm["ingreso_sin_iva"] -= _base_inv(nc, tc)

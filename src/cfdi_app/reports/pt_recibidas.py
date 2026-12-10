@@ -128,11 +128,32 @@ ESTATUS_INDETERMINADO = "Indeterminado: forma de pago 99"
 # D59 (F2.11): un CFDI cancelado ante el SAT NUNCA suma al PT; sigue visible
 # en el Detalle para que el contador lo vea.
 ESTATUS_CANCELADO = "Cancelado, excluido"
+# D62: CFDI con total 0 (p. ej. SubTotal 0.01 menos Descuento 0.01): no aporta
+# a ninguna suma; se muestra en ambar para que el contador lo vea.
+ESTATUS_SIN_IMPORTE = "Sin importe"
+# D62: etiqueta (columna Metodo del Detalle) de un REP recibido cuya factura
+# NO esta en el lote (p. ej. pago de noviembre de una factura de octubre).
+ETIQUETA_REP_FUERA = "REP de factura fuera del lote"
 
 # Valores de la columna "Estado SAT" (los escribe sat_status; se repiten aqui
 # como texto para que esta capa pura no dependa de la red).
 ESTADO_SAT_CANCELADO = "Cancelado"
 _ESTADOS_SAT_SIN_VERIFICAR = ("", "error")
+
+# D62: alerta de retencion de IVA (regla del dueno). Persona moral (RFC de 12)
+# que recibe de una persona fisica (RFC de 13) un concepto sujeto a retencion
+# y el CFDI no trae IVA retenido. Prefijos de ClaveProdServ (LIVA 1o.-A fr. II).
+# 7214170 = renta de equipo sin operador (confirmado por el dueno).
+CLAVES_RETENCION_IVA = (
+    "7214170",
+)
+# PENDIENTE: el dueño debe dar las ClaveProdServ de las demas categorias de
+# LIVA 1o.-A fr. II; NO se agregan codigos de memoria:
+#   - servicios profesionales independientes (inciso a)
+#   - autotransporte terrestre de bienes (inciso c)
+#   - comisionistas (inciso d)
+# 72102900 (servicio con operador, regimen 612) NO debe disparar la alerta.
+_FRACCION_RETENCION = 2.0 / 3.0   # retencion = 2/3 del IVA trasladado
 
 # Estatus de las CARGAS de un estado de cuenta de monedero (F2.10 etapa 4).
 # Si la comision del CFDI es XAXX o PPD sin REP, las cargas heredan ese estatus.
@@ -147,6 +168,7 @@ NIVEL_AMBAR = "ambar"
 
 ESTATUS_NIVEL = {
     ESTATUS_CANCELADO: NIVEL_ROJO,
+    ESTATUS_SIN_IMPORTE: NIVEL_AMBAR,
     ESTATUS_DEDUCIBLE: NIVEL_VERDE,
     ESTATUS_NO_DED_GENERICO: NIVEL_ROJO,
     ESTATUS_NO_DED_COMBUSTIBLE: NIVEL_ROJO,
@@ -203,6 +225,40 @@ def estatus_sin_verificar(records):
         if estado in _ESTADOS_SAT_SIN_VERIFICAR:
             n += 1
     return n
+
+
+def _iva_factura(cfdi):
+    """D62: IVA trasladado total = tasa 16% + tasa 8% (frontera)."""
+    return _num(cfdi.get("IVA 16%")) + _num(cfdi.get("IVA 8%"))
+
+
+def _suma_claves(registro, prefijo, sufijo):
+    """Suma las columnas del REP `<prefijo>...<sufijo>` (p. ej. todas las
+    'Ret IVA * Importe')."""
+    return sum(_num(v) for k, v in registro.items()
+               if k.startswith(prefijo) and k.endswith(sufijo))
+
+
+def alerta_retencion_iva(factura, rfc_sujeto):
+    """D62: texto de alerta si falta la retencion de IVA, o ''. Persona moral
+    sujeto (RFC 12) + emisor persona fisica (RFC 13) + Retenido IVA == 0 +
+    algun concepto en CLAVES_RETENCION_IVA. Esperado = 2/3 del IVA
+    trasladado (16% -> 10.6667%, 8% -> 5.3333% de la base)."""
+    emisor = str(factura.get("RFC Emisor") or "")
+    if len(str(rfc_sujeto or "")) != 12 or len(emisor) != 13:
+        return ""
+    if abs(_num(factura.get("Retenido IVA"))) >= 0.005:
+        return ""
+    aplica = any(
+        str(c.get("ClaveProdServ", "")).strip().startswith(CLAVES_RETENCION_IVA)
+        for c in factura.get("ConceptosDetalle") or [])
+    if not aplica:
+        return ""
+    esperado = _a_mxn(_iva_factura(factura) * _FRACCION_RETENCION,
+                      factura.get("Tipo De Cambio", 1.0))
+    if esperado < 0.005:
+        return ""
+    return f"Falta retención de IVA (esperada {esperado:,.2f})"
 
 
 def _a_mxn(importe, tipo_cambio):
@@ -272,7 +328,7 @@ def _estatus_ecc(estatus_comision, cargas):
     if not cargas:
         return ""
     if estatus_comision in (ESTATUS_NO_DED_GENERICO, ESTATUS_PROVISIONADO,
-                            ESTATUS_CANCELADO):
+                            ESTATUS_CANCELADO, ESTATUS_SIN_IMPORTE):
         return estatus_comision
     return ESTATUS_ECC_DEDUCIBLE if ecc_fundamentado() else ESTATUS_ECC_PENDIENTE
 
@@ -344,7 +400,10 @@ def indexar_pagos_por_uuid(pagos_data):
         registro = {
             "mes": _mes_de(pago.get("FechaPago")),
             "imp_pagado_mxn": _a_mxn(pago.get("ImpPagado"), tc),
-            "iva_mxn": _a_mxn(pago.get("IVA 16 Importe"), tc),
+            "iva_mxn": _a_mxn(_num(pago.get("IVA 16 Importe"))
+                              + _num(pago.get("IVA 8 Importe")), tc),
+            "ret_iva_mxn": _a_mxn(_suma_claves(pago, "Ret IVA ", " Importe"), tc),
+            "ret_isr_mxn": _a_mxn(_suma_claves(pago, "Ret ISR ", " Importe"), tc),
             "forma_codigo": _codigo(pago.get("FormaDePagoP")),
             "num_parcialidad": pago.get("NumParcialidad"),
             "imp_saldo_insoluto_mxn": _a_mxn(pago.get("ImpSaldoInsoluto"), tc),
@@ -366,7 +425,7 @@ def _forma_efectiva(metodo, forma_factura, pagos):
     return forma_factura, True  # PUE (o sin metodo): la de la factura
 
 
-def clasificar_recibida(factura, indice_pagos):
+def clasificar_recibida(factura, indice_pagos, rfc_sujeto=None):
     """Clasifica UNA factura recibida (tipo I). Devuelve un dict con los datos
     base + campos derivados + estatus + nivel de semaforo. No decide color
     (eso es del exporter)."""
@@ -377,7 +436,7 @@ def clasificar_recibida(factura, indice_pagos):
     tc = factura.get("Tipo De Cambio", 1.0)
 
     total_mxn = _a_mxn(factura.get("Total"), tc)
-    iva_mxn = _a_mxn(factura.get("IVA 16%"), tc)
+    iva_mxn = _a_mxn(_iva_factura(factura), tc)
     combustible = es_combustible(factura.get("ConceptosDetalle"))
     pagos = indice_pagos.get(uuid, []) if uuid else []
     forma_efectiva, tiene_rep = _forma_efectiva(metodo, forma_factura, pagos)
@@ -427,6 +486,11 @@ def clasificar_recibida(factura, indice_pagos):
             ecc["ecc_cargas"] and mes_timbrado and mes_emision
             and mes_timbrado != mes_emision),
         "posible_duplicado_monedero": "",
+        # --- F2.11 (D62): retenciones y alerta, claves NUEVAS al final
+        "retenido_iva_mxn": _a_mxn(factura.get("Retenido IVA"), tc),
+        "retenido_isr_mxn": _a_mxn(factura.get("Retenido ISR"), tc),
+        "alerta_retencion_iva": alerta_retencion_iva(factura, rfc_sujeto),
+        "es_rep_huerfano": False,
     }
 
 
@@ -437,6 +501,10 @@ def _estatus(receptor, metodo, forma_efectiva, tiene_rep, total_mxn, combustible
     # D59: cancelado ante el SAT gana sobre todo lo demas.
     if cancelado:
         return ESTATUS_CANCELADO
+
+    # D62: total cero -> no aporta a nada.
+    if abs(total_mxn) < 0.005:
+        return ESTATUS_SIN_IMPORTE
 
     # XAXX: receptor generico -> no deducible pase lo que pase (CFF 29-A-IV).
     if receptor in (RFC_GENERICO, RFC_GENERICO_EXTRANJERO):
@@ -518,9 +586,69 @@ def separar_recibidas(parsed_data_list, rfc_sujeto):
 
 # --- Constructores del papel de trabajo ------------------------------------
 
+def _rep_huerfanos(pagos_data, facturas, rfc_sujeto):
+    """REP vigentes RECIBIDOS por el sujeto cuya factura NO esta entre las
+    facturas del lote (D62)."""
+    uuids = {str(f.get("UUID", "")).strip().upper() for f in facturas}
+    salida = []
+    for pago in pagos_data or []:
+        if esta_cancelado(pago) or not _es_recibida(pago, rfc_sujeto):
+            continue
+        doc = str(pago.get("IdDocumento Relacionado", "")).strip().upper()
+        if doc and doc in uuids:
+            continue
+        salida.append(pago)
+    return salida
+
+
+def _registro_rep_huerfano(pago):
+    """Fila de Detalle para un REP de factura fuera del lote. Mismas claves
+    que clasificar_recibida (el exporter las lee todas)."""
+    tc = factor_a_mxn_pago(pago)
+    pagado = _a_mxn(pago.get("ImpPagado"), tc)
+    iva = _a_mxn(_num(pago.get("IVA 16 Importe"))
+                 + _num(pago.get("IVA 8 Importe")), tc)
+    forma = _codigo(pago.get("FormaDePagoP"))
+    receptor = pago.get("RFC Receptor CFDI") or ""
+    estatus = _estatus(receptor=receptor, metodo=None, forma_efectiva=forma,
+                       tiene_rep=True, total_mxn=pagado, combustible=False)
+    fecha = pago.get("FechaPago")
+    return {
+        # El parser de pagos guarda el UUID del REP en 'UUID CFDI'.
+        "uuid": str(pago.get("UUID CFDI") or pago.get("UUID") or "").strip().upper(),
+        "mes": _mes_de(fecha),
+        "fecha_emision": fecha,
+        "rfc_emisor": pago.get("RFC Emisor CFDI"),
+        "nombre_emisor": pago.get("Nombre Emisor CFDI") or "",
+        "metodo": ETIQUETA_REP_FUERA,
+        "forma_factura": forma,
+        "forma_efectiva": forma,
+        "es_combustible": False,
+        "es_bancarizada": es_bancarizada(forma),
+        "tiene_rep": True,
+        "subtotal_mxn": pagado - iva,
+        "iva_mxn": iva,
+        "total_mxn": pagado,
+        "pagos": [],
+        "estatus": estatus,
+        "nivel": ESTATUS_NIVEL[estatus],
+        "factura": "",
+        "ecc_cargas": 0, "ecc_litros": 0.0, "ecc_importe_mxn": 0.0,
+        "ecc_iva_mxn": 0.0, "ecc_total_mxn": 0.0,
+        "ecc_estatus": "", "ecc_nivel": "", "ecc_iva_acreditable_mxn": 0.0,
+        "mes_timbrado": None, "ecc_timbrado_otro_mes": False,
+        "posible_duplicado_monedero": "",
+        "retenido_iva_mxn": _a_mxn(_suma_claves(pago, "Ret IVA ", " Importe"), tc),
+        "retenido_isr_mxn": _a_mxn(_suma_claves(pago, "Ret ISR ", " Importe"), tc),
+        "alerta_retencion_iva": "",
+        "es_rep_huerfano": True,
+    }
+
+
 def construir_detalle(parsed_data_list, rfc_sujeto=None, pagos_data=None):
-    """Una fila clasificada por CADA factura recibida (tipo I). El rfc_sujeto y
-    los pagos se infieren del lote si no se pasan (comodo para pruebas)."""
+    """Una fila clasificada por CADA factura recibida (tipo I) + una por cada
+    REP recibido de una factura fuera del lote (D62). El rfc_sujeto y los
+    pagos se infieren del lote si no se pasan (comodo para pruebas)."""
     if rfc_sujeto is None:
         rfc_sujeto = determinar_rfc_sujeto(parsed_data_list)
     if pagos_data is None:
@@ -528,8 +656,10 @@ def construir_detalle(parsed_data_list, rfc_sujeto=None, pagos_data=None):
                       if d.get("CFDI_Type") == "Pago"]
     indice = indexar_pagos_por_uuid(pagos_data)
     facturas, _ = separar_recibidas(parsed_data_list, rfc_sujeto)
-    detalle = [clasificar_recibida(f, indice) for f in facturas]
+    detalle = [clasificar_recibida(f, indice, rfc_sujeto) for f in facturas]
     marcar_posibles_duplicados(detalle, facturas)
+    detalle.extend(_registro_rep_huerfano(p)
+                   for p in _rep_huerfanos(pagos_data, facturas, rfc_sujeto))
     return detalle
 
 
@@ -605,6 +735,10 @@ def _fila_resumen_vacia(mes_clave):
         "combustible_monedero": 0.0,
         "iva_combustible_monedero": 0.0,
         "iva_monedero_acreditable": 0.0,
+        # F2.11 (D62): columnas NUEVAS, al final.
+        "rep_factura_otro_mes": 0.0,
+        "retenido_iva": 0.0,
+        "retenido_isr": 0.0,
     }
 
 
@@ -629,8 +763,18 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto=None, pagos_data=None
         return filas.setdefault(mes_clave, _fila_resumen_vacia(mes_clave))
 
     for reg in detalle:
-        if reg["estatus"] == ESTATUS_CANCELADO:
-            continue  # D59: visible en el Detalle, fuera de toda suma
+        if reg["estatus"] in (ESTATUS_CANCELADO, ESTATUS_SIN_IMPORTE):
+            continue  # D59/D62: visible en el Detalle, fuera de toda suma
+        if reg["es_rep_huerfano"]:
+            # REP de factura fuera del lote: cuenta en el mes de FechaPago.
+            f = fila(_mes_clave(reg["mes"]))
+            f["ppd_pagado"] += reg["total_mxn"]
+            f["rep_factura_otro_mes"] += reg["total_mxn"]
+            f["retenido_iva"] += reg["retenido_iva_mxn"]
+            f["retenido_isr"] += reg["retenido_isr_mxn"]
+            if reg["estatus"] == ESTATUS_DEDUCIBLE:
+                f["iva_acreditable_estimado"] += reg["iva_mxn"]
+            continue
         mes_emision = _mes_clave(reg["mes"])
         f = fila(mes_emision)
         f["subtotal_neto"] += reg["subtotal_mxn"]
@@ -650,8 +794,12 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto=None, pagos_data=None
                 fp = fila(_mes_clave(p["mes"]))
                 fp["ppd_pagado"] += p["imp_pagado_mxn"]
                 fp["iva_acreditable_estimado"] += p["iva_mxn"]
+                fp["retenido_iva"] += p["ret_iva_mxn"]
+                fp["retenido_isr"] += p["ret_isr_mxn"]
         else:  # PUE (o sin metodo)
             f["iva_neto"] += reg["iva_mxn"]
+            f["retenido_iva"] += reg["retenido_iva_mxn"]
+            f["retenido_isr"] += reg["retenido_isr_mxn"]
             if reg["es_combustible"] and reg["forma_efectiva"] == FORMA_EFECTIVO:
                 f["combustible_no_deducible"] += reg["total_mxn"]
             elif reg["es_bancarizada"]:
@@ -672,7 +820,7 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto=None, pagos_data=None
         tc = nc.get("Tipo De Cambio", 1.0)
         f = fila(_mes_clave(_mes_de(nc.get("Fecha Emision"))))
         total_nc = _a_mxn(nc.get("Total"), tc)
-        iva_nc = _a_mxn(nc.get("IVA 16%"), tc)
+        iva_nc = _a_mxn(_iva_factura(nc), tc)
         f["nc_recibidas"] += total_nc
         f["total_neto"] -= total_nc
         f["subtotal_neto"] -= _a_mxn(nc.get("SubTotal"), tc)

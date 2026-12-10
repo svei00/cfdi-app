@@ -53,6 +53,22 @@ _FUNDAMENTOS = [
     ("XAXX", "CFDI expedido al RFC genérico XAXX010101000 (público en general): "
              "NO deducible e IVA NO acreditable.",
      "CFF art. 29-A, fr. IV; LISR art. 27, fr. III; LIVA art. 5, fr. II"),
+    ("RET", "Alerta de retención de IVA: persona moral que recibe de una "
+            "persona física el uso o goce temporal de bienes (ClaveProdServ "
+            "7214170…) debe retener el IVA; la retención esperada es 2/3 del "
+            "IVA trasladado (16% → 10.6667%; 8% → 5.3333% de la base). Si el "
+            "CFDI no trae IVA retenido se muestra la alerta. Solo aviso: no "
+            "cambia estatus ni sumas.",
+     "LIVA art. 1o.-A, fr. II, inciso a): \"Sean personas morales que: "
+     "Reciban servicios personales independientes, o usen o gocen "
+     "temporalmente bienes, prestados u otorgados por personas físicas, "
+     "respectivamente.\" RMF 2026 regla 11.9.3, fr. IV: \"Respecto a la tasa "
+     "de retención del IVA, los contribuyentes capturarán la tasa que "
+     "corresponda una vez aplicado el crédito del 50%...\" (el texto no "
+     "menciona la cifra 5.3333%, que aquí se deriva como 2/3 de 8%: "
+     "cifra PENDIENTE DE VERIFICAR). Claves de producto/servicio de la "
+     "alerta: prefijo 7214170 proporcionado por el dueño (PENDIENTE DE "
+     "VERIFICAR); otras categorías sin claves aún."),
     ("Nota", "La forma 06 'Dinero electrónico' se clasifica como bancarizada "
              "por catálogo, aunque LISR 27-III no la nombre textualmente.",
      "Anexo 20, catálogo c_FormaPago"),
@@ -121,6 +137,12 @@ _COLS_RESUMEN = [
     ("iva_combustible_monedero", "IVA combustible monedero"),
     ("iva_monedero_acreditable", "IVA monedero acreditable"),
 ]
+# F2.11 (D62): columnas NUEVAS, a la derecha de la formula viva (al FINAL).
+_COLS_RESUMEN_EXTRA = [
+    ("rep_factura_otro_mes", "REP de factura de otro mes"),
+    ("retenido_iva", "Retenido IVA"),
+    ("retenido_isr", "Retenido ISR"),
+]
 # Columna de FORMULA VIVA (D34/D58): suma las dos columnas a la vista, nunca
 # un numero ya sumado. Se escribe a continuacion de las de _COLS_RESUMEN.
 _TITULO_IVA_CON_MONEDERO = "IVA acreditable estimado + monedero"
@@ -153,6 +175,10 @@ _COLS_DETALLE = [
     ("ecc_estatus", "Estatus ECC", False),
     ("mes_timbrado_txt", "Mes de timbrado (ECC)", False),
     ("posible_duplicado_monedero", "Posible duplicado monedero", False),
+    # F2.11 (D62): retenciones y alerta, al final.
+    ("retenido_iva_mxn", "Retenido IVA", True),
+    ("retenido_isr_mxn", "Retenido ISR", True),
+    ("alerta_retencion_iva", "Alerta retención IVA", False),
 ]
 _COL_ESTATUS_ECC = 20  # posicion 1-indexed de "Estatus ECC" en el detalle
 _COL_TOTAL_MXN = 13   # posicion 1-indexed de "Total MXN" en el detalle
@@ -219,19 +245,21 @@ def _escribir_fila_total(ws, n_cols):
 
 def _escribir_resumen(ws, resumen, sin_verificar=0):
     n_pure = len(_COLS_RESUMEN)
-    n_cols = n_pure + 1  # + columna de formula viva
+    n_cols = n_pure + 1 + len(_COLS_RESUMEN_EXTRA)  # + formula viva + nuevas
     claves = [c for c, _ in _COLS_RESUMEN]
     letra_iva = get_column_letter(claves.index("iva_acreditable_estimado") + 1)
     letra_mon = get_column_letter(claves.index("iva_monedero_acreditable") + 1)
 
     titulos = [titulo for _, titulo in _COLS_RESUMEN]
+    claves_extra = [c for c, _ in _COLS_RESUMEN_EXTRA]
     pendiente = not pt.ecc_fundamentado()
     if pendiente:
         # Solo la columna que depende de la verificacion lleva la nota.
         i = claves.index("iva_monedero_acreditable")
         titulos[i] += _NOTA_PENDIENTE
     _escribir_banner_sat(ws, sin_verificar, n_cols)
-    ws.append(titulos + [_TITULO_IVA_CON_MONEDERO])
+    ws.append(titulos + [_TITULO_IVA_CON_MONEDERO]
+              + [t for _, t in _COLS_RESUMEN_EXTRA])
     _estilo_encabezado(ws, n_cols)
     if pendiente:
         for clave in _CLAVES_MONEDERO_RESUMEN:
@@ -241,7 +269,8 @@ def _escribir_resumen(ws, resumen, sin_verificar=0):
     for fila in resumen:
         r = ws.max_row + 1
         ws.append([fila[clave] for clave in claves]
-                  + [f"={letra_iva}{r}+{letra_mon}{r}"])
+                  + [f"={letra_iva}{r}+{letra_mon}{r}"]
+                  + [fila[clave] for clave in claves_extra])
 
     # Formato de moneda a todas las columnas numericas (todas menos "Mes").
     for row in range(_PRIMERA_FILA_DATOS, ws.max_row + 1):
@@ -285,6 +314,9 @@ def _escribir_detalle(ws, detalle, sin_verificar=0):
             "mes_timbrado_txt": (pt._mes_clave(reg["mes_timbrado"])
                                  if reg["ecc_cargas"] else ""),
             "posible_duplicado_monedero": reg["posible_duplicado_monedero"],
+            "retenido_iva_mxn": reg["retenido_iva_mxn"],
+            "retenido_isr_mxn": reg["retenido_isr_mxn"],
+            "alerta_retencion_iva": reg["alerta_retencion_iva"],
         }
         ws.append([vista[clave] for clave, _, _ in _COLS_DETALLE])
 
@@ -299,6 +331,8 @@ def _escribir_detalle(ws, detalle, sin_verificar=0):
             celda_ecc = ws.cell(row=fila, column=_COL_ESTATUS_ECC)
             celda_ecc.fill = fill_e
             celda_ecc.font = font_e
+        if reg["alerta_retencion_iva"]:  # D62: que el contador lo vea
+            ws.cell(row=fila, column=len(_COLS_DETALLE)).fill = _FILL_AMBAR
         if reg["ecc_timbrado_otro_mes"]:  # F3: el contador debe verlo
             ws.cell(row=fila, column=_COL_ESTATUS_ECC + 1).fill = _FILL_AMBAR
         # Formato de moneda en las columnas de importe.
