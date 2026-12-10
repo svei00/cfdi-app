@@ -109,6 +109,15 @@ class TestColumnasYEstatus(unittest.TestCase):
         sin, _, _ = _csv("invoice_data", [_factura("A", "Vigente"), _factura("B", "")])
         self.assertFalse(any(l.startswith("# Cancelados") for l in sin))
 
+    def test_cancelados_cuenta_uuid_distintos_no_filas(self):
+        # Caso real: el mismo UUID cargado desde dos carpetas daba "2".
+        rows = [_nomina(CANCELADA, "2026-10-02", 1.0, "Cancelado"),
+                _nomina(CANCELADA.lower(), "2026-10-02", 1.0, "Cancelado"),
+                _nomina("OTRO", "2026-10-09", 1.0, "Vigente")]
+        pre, _, filas = _csv("nomina_data", rows)
+        self.assertIn("# Cancelados: 1", pre)
+        self.assertEqual(len(filas), 3)   # las filas no se quitan
+
     def test_consultado_no_cuando_nadie_verifico(self):
         preambulo, _, _ = _csv("invoice_data", [_factura("A"), _factura("B", "Error")])
         self.assertIn("# Estatus SAT consultado: NO", preambulo)
@@ -287,9 +296,13 @@ class TestPreguntaAntesDeExportarCsv(unittest.TestCase):
         self.base = _Base()
         self.base.setUp()
         self.window = self.base.window
-        self.mock_ask = self.base.mock_ask
+        # Espia sobre el reemplazo que ya puso tests/conftest.py.
+        self._ask = patch.object(type(self.window), "_preguntar_estatus_sat_csv",
+                                 return_value="desconocido")
+        self.mock_ask = self._ask.start()
 
     def tearDown(self):
+        self._ask.stop()
         self.base.tearDown()
 
     def _exportar(self, ruta):
@@ -315,9 +328,9 @@ class TestPreguntaAntesDeExportarCsv(unittest.TestCase):
     def test_verificar_ahora_lanza_la_verificacion_y_no_exporta(self):
         self.mock_ask.return_value = "verificar"
         ruta = os.path.join(self.base._tmp.name, "c.csv")
-        with patch.object(type(self.window), "on_verify_sat_clicked") as verif:
+        with patch.object(type(self.window), "_iniciar_verificacion_sat") as verif:
             dlg = self._exportar(ruta)
-        verif.assert_called_once()
+        verif.assert_called_once_with(automatica=False)
         dlg.assert_not_called()
         self.assertFalse(os.path.exists(ruta))
 

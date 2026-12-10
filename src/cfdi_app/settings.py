@@ -31,6 +31,9 @@ _DEFAULTS = {
     # el SAT no responda. Lista de UUID, o dict {uuid: fecha_cancelacion}. Se
     # siembra con el CFDI de nomina cancelado del caso real de octubre 2026.
     "cancelados_manual": ["1738BBA3-CCCF-402D-AC23-DC6F02A3615F"],
+    # F2.11 (D65): verificar el estatus SAT en segundo plano al terminar de
+    # cargar un lote. El boton «Verificar estatus SAT» sigue para re-verificar.
+    "verificar_sat_al_cargar": True,
 }
 
 
@@ -171,6 +174,18 @@ def get_cancelados_manual():
         if isinstance(uuid, str) and uuid.strip():
             salida[uuid.strip().upper()] = str(fecha or "").strip()
     return salida
+
+
+def get_verificar_sat_al_cargar():
+    """D65: ¿verificar el estatus SAT automaticamente al cargar un lote?
+    Default True. Se normaliza con bool() (settings.json editado a mano)."""
+    return bool(load().get("verificar_sat_al_cargar", True))
+
+
+def set_verificar_sat_al_cargar(enabled):
+    data = load()
+    data["verificar_sat_al_cargar"] = bool(enabled)
+    save(data)
 
 
 def get_papel_trabajo_enabled():

@@ -357,11 +357,15 @@ EXTRA_NOMINA_COLUMNS = list(SAT_CSV_COLUMNS)
 
 def build_sat_preamble_lines(rows):
     """'# Estatus SAT consultado: SI/NO' (siempre) y '# Cancelados: N' (solo
-    si N > 0). `rows` ya traen EstatusSAT. 'Consultado' = al menos una fila
+    si N > 0, UUID distintos). `rows` ya traen EstatusSAT. 'Consultado' = al menos una fila
     con respuesta real del SAT (no 'Desconocido'): distingue 'nadie consulto'
     de 'todo vigente'."""
     estatus = [r.get("EstatusSAT") for r in rows]
-    cancelados = sum(1 for e in estatus if e == ESTATUS_CANCELADO)
+    # Cancelados DISTINTOS: el mismo UUID cargado desde dos carpetas son dos
+    # filas del CSV pero un solo CFDI cancelado. Filas sin UUID cuentan cada una.
+    cancelados = len({
+        str(r.get("UUID") or r.get("UUID CFDI") or id(r)).strip().upper()
+        for r in rows if r.get("EstatusSAT") == ESTATUS_CANCELADO})
     # Un Cancelado de la lista MANUAL (sin FechaConsultaSAT) no prueba que
     # alguien haya consultado al SAT.
     consultado = any(

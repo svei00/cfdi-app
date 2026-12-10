@@ -111,7 +111,8 @@ class AdminBovedaPage(QWidget):
             "factura que los contiene (disponible después de Procesar)")
         self.desglose_lote_btn.setEnabled(False)
         # F7-lite: consulta el estatus (vigente/cancelado) de cada CFDI del
-        # lote al SAT. Siempre por clic del usuario, nunca automatico.
+        # lote al SAT. Por clic del usuario (re-verificar) y, desde D65,
+        # tambien en segundo plano al cargar un lote (ajuste en el menu).
         self.verify_sat_btn = QPushButton("Verificar estatus SAT")
         self.verify_sat_btn.setToolTip(
             "Consulta al SAT si cada CFDI del lote está vigente o cancelado "
@@ -121,11 +122,12 @@ class AdminBovedaPage(QWidget):
         self.open_btn.setEnabled(False)
         self.open_folder_btn = QPushButton("Abrir carpeta")
         self.open_folder_btn.setEnabled(False)
+        # D65: Verificar estatus SAT va en 2o lugar, justo despues de Procesar.
         action_row.addWidget(self.process_btn)
+        action_row.addWidget(self.verify_sat_btn)
         action_row.addWidget(self.save_btn)
         action_row.addWidget(self.save_filtered_btn)
         action_row.addWidget(self.desglose_lote_btn)
-        action_row.addWidget(self.verify_sat_btn)
         action_row.addWidget(self.open_btn)
         action_row.addWidget(self.open_folder_btn)
         layout.addLayout(action_row)

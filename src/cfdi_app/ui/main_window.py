@@ -89,6 +89,12 @@ class MainWindow(QMainWindow):
         self._status_thread = None
         self._status_worker = None
         self._status_busy = False
+        # D65: lote al que pertenece la verificacion en curso (para ignorar un
+        # resultado tardio si ya se cargo otro lote) y bandera "al terminar,
+        # verifica el lote nuevo" cuando llega una carga con el hilo ocupado.
+        self._status_batch = None
+        self._status_automatica = False
+        self._verificacion_pendiente = False
 
         core.create_initial_directories()
 
@@ -184,6 +190,16 @@ class MainWindow(QMainWindow):
         # visible; esta no tiene boton en ningun lado, el menu es su unico hogar.
         self.export_csv_action = archivo.addAction("Exportar pestaña a CSV…")
         self.export_csv_action.triggered.connect(self.on_export_csv_clicked)
+        archivo.addSeparator()
+        # D65: ajuste persistente en el MISMO settings.json (no hay pantalla de
+        # configuracion; el menu es donde viven los ajustes de la app).
+        self.verificar_sat_al_cargar_action = archivo.addAction(
+            "Verificar estatus SAT al cargar")
+        self.verificar_sat_al_cargar_action.setCheckable(True)
+        self.verificar_sat_al_cargar_action.setChecked(
+            settings.get_verificar_sat_al_cargar())
+        self.verificar_sat_al_cargar_action.toggled.connect(
+            settings.set_verificar_sat_al_cargar)
         archivo.addSeparator()
         salir = archivo.addAction("Salir")
         salir.triggered.connect(self.close)
@@ -500,6 +516,7 @@ class MainWindow(QMainWindow):
         self.save_filtered_btn.setEnabled(
             self._state == AppState.DONE
             and not self._vault_move_busy
+            and not self._status_busy
             and self.results_view.has_any_active_filter())
 
     # --- Helpers de UI -------------------------------------------------------
@@ -645,6 +662,9 @@ class MainWindow(QMainWindow):
         self._log_errors(result.errors)
         self._aplicar_estatus_guardado(result)
         self.results_view.set_result(result)
+        # D65: verificacion automatica en segundo plano (solo log, sin dialogos).
+        if settings.get_verificar_sat_al_cargar():
+            self._iniciar_verificacion_sat(automatica=True)
 
     # --- F7-lite: estatus SAT ----------------------------------------------
     def _aplicar_estatus_guardado(self, result):
@@ -666,16 +686,30 @@ class MainWindow(QMainWindow):
                 f"SAT» para actualizar el resto.")
 
     def on_verify_sat_clicked(self):
-        """Clic del usuario: consulta el estatus SAT de todo el lote cargado.
-        Corre en su propio hilo; los slots solo mutan estado (REGLA DE ORO)."""
+        """Clic del usuario: re-verifica el estatus SAT del lote cargado."""
+        self._iniciar_verificacion_sat(automatica=False)
+
+    def _iniciar_verificacion_sat(self, automatica):
+        """Consulta el estatus SAT de todo el lote cargado, en su propio hilo;
+        los slots solo mutan estado (REGLA DE ORO: ningun dialogo aqui).
+        `automatica=True` = lanzada al terminar una carga (D65); solo log."""
         result = self._last_result
-        if result is None or not result.has_data or self._status_busy:
+        if result is None or not result.has_data:
+            return
+        if self._status_busy:
+            # Hilo ocupado (p. ej. llego otro lote): al terminar se verifica
+            # el lote que este cargado en ese momento.
+            self._verificacion_pendiente = True
             return
         records = (list(result.invoice_data) + list(result.nomina_data)
                    + list(result.pagos_data))
+        self._status_batch = result
+        self._status_automatica = automatica
         self._status_busy = True
         self._apply_state(self._state)
-        self.append_log("\nVerificando estatus ante el SAT…")
+        self.append_log(
+            "\nVerificando estatus SAT en segundo plano…" if automatica
+            else "\nVerificando estatus ante el SAT…")
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setFormat("Consultando al SAT…")
 
@@ -703,6 +737,14 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_status_result(self, resumen):
+        # Resultado tardio de un lote que ya no es el cargado: se ignora (los
+        # records viejos ya no se muestran; el nuevo lote se verifica aparte).
+        if self._status_batch is not self._last_result:
+            return
+        if self._status_automatica:
+            self._log_resumen_automatico(resumen)
+            self.results_view.set_result(self._last_result)
+            return
         self.append_log(
             f"Estatus SAT — Vigentes: {resumen['vigente']}  |  "
             f"Cancelados: {resumen['cancelado']}  |  "
@@ -718,6 +760,24 @@ class MainWindow(QMainWindow):
         # Refrescar el visor para mostrar la columna Estado SAT.
         self.results_view.set_result(self._last_result)
 
+    def _log_resumen_automatico(self, resumen):
+        """D65: resumen corto de la verificacion automatica. Sin red: UNA linea
+        y nada se bloquea (los registros conservan estatus vacio/Error)."""
+        if resumen["error"] and not (resumen["vigente"] or resumen["cancelado"]
+                                     or resumen["no_encontrado"]):
+            self.append_log(
+                "No se pudo consultar el estatus SAT (sin conexión o sin "
+                "respuesta). Puedes reintentar con «Verificar estatus SAT».")
+            return
+        self.append_log(
+            f"Estatus SAT — Vigentes: {resumen['vigente']}  |  "
+            f"Cancelados: {resumen['cancelado']}  |  "
+            f"No encontrados: {resumen['no_encontrado']}  |  "
+            f"Sin respuesta: {resumen['error']}")
+        for uuid, estado in resumen["problemas"]:
+            if estado == sat_status.CANCELADO:
+                self.append_log(f"   Cancelado: {uuid}")
+
     @Slot(str)
     def on_status_error(self, message):
         self.append_log(f"\nERROR al verificar el estatus SAT: {message}")
@@ -725,10 +785,19 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_status_thread_finished(self):
+        """Siempre se ejecuta al cerrar el hilo (exito, fallo o error de red):
+        libera `_status_busy` y rehabilita Guardar/Exportar."""
         self._status_thread = None
         self._status_worker = None
         self._status_busy = False
+        self._status_batch = None
         self._apply_state(self._state)
+        if self._verificacion_pendiente:
+            self._verificacion_pendiente = False
+            actual = self._last_result
+            if (actual is not None and actual.has_data
+                    and self._state == AppState.DONE):
+                self._iniciar_verificacion_sat(automatica=True)
 
     @Slot(str)
     def on_error(self, message):
@@ -761,7 +830,8 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def on_save_clicked(self):
-        if self._state != AppState.DONE or self._last_result is None:
+        if (self._state != AppState.DONE or self._last_result is None
+                or self._status_busy):
             return
 
         default_name = core.build_default_filename(self._last_result.all_parsed_data)
@@ -802,7 +872,8 @@ class MainWindow(QMainWindow):
         con filtro activo salen recortadas, sin filtro salen COMPLETAS. El
         boton "Guardar Excel…" (on_save_clicked) NO cambia - este es un
         camino separado a proposito (§16.3)."""
-        if self._state != AppState.DONE or self._last_result is None:
+        if (self._state != AppState.DONE or self._last_result is None
+                or self._status_busy):
             return
         if not self.results_view.has_any_active_filter():
             return  # boton deberia estar deshabilitado; defensivo nomas
@@ -875,7 +946,8 @@ class MainWindow(QMainWindow):
         con el propio selector de filtro del dialogo de guardado - SIN
         widgets nuevos (D44). El Excel (Guardar Excel…/Guardar filtrado…) NO
         cambia."""
-        if self._state != AppState.DONE or self._last_result is None:
+        if (self._state != AppState.DONE or self._last_result is None
+                or self._status_busy):
             return
 
         export_data = self.results_view.active_tab_export_data()
@@ -896,7 +968,7 @@ class MainWindow(QMainWindow):
                 self.append_log(
                     "Verifica el estatus SAT y vuelve a exportar el CSV cuando "
                     "termine la consulta.")
-                self.on_verify_sat_clicked()
+                self._iniciar_verificacion_sat(automatica=False)
                 return
 
         default_name = core.build_csv_filename(

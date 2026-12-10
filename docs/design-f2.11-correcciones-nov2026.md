@@ -33,7 +33,7 @@ What the current code produces for November (verified 2026-12-09):
 | D62 | IVA in the PT = IVA 16% + IVA 8% everywhere (invoices, NC, REP). REP paying an invoice not in the batch still counts in its FechaPago month with the REP own IVA. Zero-total CFDI get status `Sin importe` and add nothing. |
 | D63 | Reexpedición (TipoRelacion 04) whose original UUID is NOT in the batch = `Reexpedición de pago anterior`: shown in the PT Detalle, excluded from ALL month sums including IVA (owner: the originals were already credited in their month). The marker column lives ONLY in the PT Detalle; Invoices already shows `UUID Relacion` / `Tipo Relacion` and is not touched. |
 | D64 | Base ISN by month of nómina `Fecha Pago`, dedup by UUID, cancelled excluded, written as preamble lines of the Nómina CSV. |
-| D65 | SAT status is verified automatically in the background right after a batch loads (setting `verificar_sat_al_cargar`, default True, checkbox in Settings). The button moves to 2nd place (right after Procesar) and stays for re-checking later. Save/export waits while a verification runs. |
+| D65 | SAT status is verified automatically in the background right after a batch loads (setting `verificar_sat_al_cargar`, default True, checkable item in the Archivo menu since there is no Settings screen yet). The button moves to 2nd place (right after Procesar) and stays for re-checking later. Save/export waits while a verification runs. |
 
 Expected November values after ALL phases:
 - PT-Emitidas 2026-11: ingreso cobrado sin IVA 86,206.90; IVA trasladado cobrado 13,793.10; total cobrado 100,000.00; saldo insoluto por cobrar 36,827.80; 313A3B1A shown as `Cancelado, excluido` (when its Estado SAT is Cancelado).
