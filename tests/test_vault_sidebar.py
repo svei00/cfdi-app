@@ -29,11 +29,15 @@ _app = QApplication.instance() or QApplication([])
 
 
 def _make_vault(root, tree):
+    # Cada mes lleva un XML de relleno: la barra lateral solo muestra lo que
+    # tiene comprobantes (solo_con_datos), igual que MiAdminXML.
     for rfc, tipos in tree.items():
         for tipo, years in tipos.items():
             for year, months in years.items():
                 for month in months:
-                    os.makedirs(os.path.join(root, rfc, tipo, year, month))
+                    carpeta = os.path.join(root, rfc, tipo, year, month)
+                    os.makedirs(carpeta)
+                    open(os.path.join(carpeta, "x.xml"), "w").close()
 
 
 class _SidebarTestCase(unittest.TestCase):
@@ -98,6 +102,41 @@ class TestPopulation(_SidebarTestCase):
         sb = self._sidebar()
         rfcs = [sb._model.item(r).text() for r in range(sb._model.rowCount())]
         self.assertEqual(rfcs, ["AAA010101AAA"])
+
+
+class TestSoloMuestraLoQueTieneComprobantes(_SidebarTestCase):
+    """El arbol omite RFC, direccion, año y mes sin comprobantes (esqueleto
+    vacio 2026-2030, RFC sin XML), como MiAdminXML."""
+
+    def test_esqueleto_vacio_no_aparece(self):
+        for tipo in ("Emitidas", "Recibidas"):
+            for year in range(2026, 2031):
+                for m in range(1, 13):
+                    os.makedirs(os.path.join(
+                        self.root, "AAA010101AAA", tipo, str(year), f"{m:02d}"))
+        os.makedirs(os.path.join(self.root, "BBB020202BBB", "Emitidas", "2026", "01"))
+        carpeta = os.path.join(self.root, "AAA010101AAA", "Emitidas", "2026", "11")
+        open(os.path.join(carpeta, "a.xml"), "w").close()
+        open(os.path.join(carpeta, "b.xml"), "w").close()
+
+        sb = self._sidebar()
+        self.assertEqual(sb._model.rowCount(), 1)           # BBB020202BBB no sale
+        rfc = sb._model.item(0)
+        self.assertEqual(rfc.text(), "AAA010101AAA")
+        self.assertEqual(rfc.rowCount(), 1)                 # solo Emitidas
+        tipo = rfc.child(0)
+        self.assertEqual(tipo.text(), "Emitidas")
+        self.assertEqual([tipo.child(r).text() for r in range(tipo.rowCount())],
+                         ["2026"])                          # sin 2027-2030
+        year = tipo.child(0)
+        self.assertEqual([year.child(r).text() for r in range(year.rowCount())],
+                         ["11"])                            # solo noviembre
+
+    def test_boveda_solo_con_esqueleto_muestra_el_aviso_de_vacia(self):
+        os.makedirs(os.path.join(self.root, "AAA010101AAA", "Emitidas", "2026", "01"))
+        sb = self._sidebar()
+        self.assertEqual(sb._model.rowCount(), 0)
+        self.assertFalse(sb._empty_label.isHidden())
 
 
 class TestProgressiveDisclosure(_SidebarTestCase):

@@ -99,7 +99,7 @@ class VaultSidebar(QWidget):
         empty_layout = QVBoxLayout(empty_page)
         empty_layout.addStretch(1)
         self._empty_label = QLabel(
-            "No hay RFCs en la bóveda todavía.\n"
+            "No hay comprobantes en la bóveda todavía.\n"
             "Usa «Descargar del SAT…» (próximamente) o «Abrir XMLs sueltos…» "
             "(arriba a la derecha).")
         self._empty_label.setWordWrap(True)
@@ -201,18 +201,19 @@ class VaultSidebar(QWidget):
         self._model.clear()
         root = self._model.invisibleRootItem()
 
-        rfcs = self._source.rfcs()
+        rfcs = self._source.rfcs(solo_con_datos=True)
         for rfc in rfcs:
             rfc_item = self._make_item(rfc, "rfc", (rfc, None, None, None))
             root.appendRow(rfc_item)
-            for tipo in self._source.tipos(rfc):
+            for tipo in self._source.tipos(rfc, solo_con_datos=True):
                 tipo_item = self._make_item(tipo, "tipo", (rfc, tipo, None, None))
                 rfc_item.appendRow(tipo_item)
-                for year in self._source.years(rfc, tipo):
+                for year in self._source.years(rfc, tipo, solo_con_datos=True):
                     year_item = self._make_item(
                         year, "year", (rfc, tipo, year, None))
                     tipo_item.appendRow(year_item)
-                    for month in self._source.months(rfc, tipo, year):
+                    for month in self._source.months(
+                            rfc, tipo, year, solo_con_datos=True):
                         month_item = self._make_item(
                             month, "month", (rfc, tipo, year, month))
                         year_item.appendRow(month_item)

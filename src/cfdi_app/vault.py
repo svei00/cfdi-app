@@ -79,16 +79,20 @@ class VaultSource:
         (rfc, tipo, None, None)  -> toda la direccion (Emitidas/Recibidas)
     """
 
-    def rfcs(self):
+    # `solo_con_datos=True` (lo usa la barra lateral): omite lo que no tiene
+    # ningun comprobante, como hace MiAdminXML. Con False (default) se lista
+    # todo lo que exista en disco - lo usan la deteccion de boveda al adoptar
+    # una carpeta y el conteo de RFC al mudarla.
+    def rfcs(self, solo_con_datos=False):
         raise NotImplementedError
 
-    def tipos(self, rfc):
+    def tipos(self, rfc, solo_con_datos=False):
         raise NotImplementedError
 
-    def years(self, rfc, tipo):
+    def years(self, rfc, tipo, solo_con_datos=False):
         raise NotImplementedError
 
-    def months(self, rfc, tipo, year):
+    def months(self, rfc, tipo, year, solo_con_datos=False):
         raise NotImplementedError
 
     def folders_for(self, rfc, tipo, year=None, month=None):
@@ -111,32 +115,54 @@ class FolderVaultSource(VaultSource):
         return sorted(
             e for e in entries if os.path.isdir(os.path.join(path, e)))
 
+    @staticmethod
+    def _tiene_comprobantes(path):
+        """True si bajo `path` (a cualquier profundidad) hay al menos un .xml o
+        .zip - los mismos que recoge el pipeline (core._collect_target_files).
+        Sale al primer hallazgo, asi que en carpetas llenas es casi instantaneo."""
+        for _dirpath, _dirs, files in os.walk(path):
+            for f in files:
+                if f.lower().endswith((".xml", ".zip")):
+                    return True
+        return False
+
+    def _con_datos(self, nombres, base, solo_con_datos):
+        if not solo_con_datos:
+            return nombres
+        return [n for n in nombres
+                if self._tiene_comprobantes(os.path.join(base, n))]
+
     # --- interfaz ----------------------------------------------------------
-    def rfcs(self):
+    def rfcs(self, solo_con_datos=False):
         if not self.root or not os.path.isdir(self.root):
             return []
-        return [r for r in self._subdirs(self.root) if is_valid_rfc_folder(r)]
+        rfcs = [r for r in self._subdirs(self.root) if is_valid_rfc_folder(r)]
+        return self._con_datos(rfcs, self.root, solo_con_datos)
 
-    def tipos(self, rfc):
-        present = self._subdirs(os.path.join(self.root, rfc))
+    def tipos(self, rfc, solo_con_datos=False):
+        base = os.path.join(self.root, rfc)
+        present = self._subdirs(base)
         lower = {p.lower(): p for p in present}
         # Orden canonico Emitidas -> Recibidas; conservar cualquier otro al final
         # (nunca ocultar datos que existan en disco).
         canon = [lower[t.lower()] for t in TIPOS if t.lower() in lower]
         extra = [p for p in present if p.lower() not in (t.lower() for t in TIPOS)]
-        return canon + extra
+        return self._con_datos(canon + extra, base, solo_con_datos)
 
-    def years(self, rfc, tipo):
-        present = self._subdirs(os.path.join(self.root, rfc, tipo))
-        return [y for y in present if len(y) == 4 and y.isdigit()]
+    def years(self, rfc, tipo, solo_con_datos=False):
+        base = os.path.join(self.root, rfc, tipo)
+        present = self._subdirs(base)
+        years = [y for y in present if len(y) == 4 and y.isdigit()]
+        return self._con_datos(years, base, solo_con_datos)
 
-    def months(self, rfc, tipo, year):
-        present = self._subdirs(os.path.join(self.root, rfc, tipo, year))
+    def months(self, rfc, tipo, year, solo_con_datos=False):
+        base = os.path.join(self.root, rfc, tipo, year)
+        present = self._subdirs(base)
         out = []
         for m in present:
             if m.isdigit() and 1 <= int(m) <= 12:
                 out.append(m)
-        return out
+        return self._con_datos(out, base, solo_con_datos)
 
     def folders_for(self, rfc, tipo, year=None, month=None):
         base = os.path.join(self.root, rfc, tipo)

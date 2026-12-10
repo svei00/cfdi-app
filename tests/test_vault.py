@@ -110,6 +110,69 @@ class TestFolderVaultSourceEnumeration(_VaultTestCase):
         self.assertEqual(src.rfcs(), ["aaa010101aaa"])
 
 
+class TestSoloConDatos(_VaultTestCase):
+    """La barra lateral solo muestra RFC, direccion, año y mes con comprobantes
+    (.xml/.zip), como MiAdminXML; sin la bandera se lista todo lo del disco."""
+
+    def _xml(self, *partes):
+        carpeta = os.path.join(self.root, *partes)
+        os.makedirs(carpeta, exist_ok=True)
+        open(os.path.join(carpeta, "a.xml"), "w").close()
+
+    def setUp(self):
+        super().setUp()
+        # Esqueleto vacio estilo plantilla: 2026-2030 con 12 meses, sin nada.
+        for tipo in ("Emitidas", "Recibidas"):
+            for year in ("2026", "2027", "2028"):
+                for m in range(1, 13):
+                    os.makedirs(os.path.join(
+                        self.root, "AAA010101AAA", tipo, year, f"{m:02d}"))
+        os.makedirs(os.path.join(self.root, "BBB010101BBB", "Emitidas", "2026", "01"))
+        self._xml("AAA010101AAA", "Recibidas", "2026", "11")
+        self.src = vault.FolderVaultSource(self.root)
+
+    def test_sin_la_bandera_lista_todo_lo_que_hay_en_disco(self):
+        self.assertEqual(self.src.rfcs(), ["AAA010101AAA", "BBB010101BBB"])
+        self.assertEqual(self.src.tipos("AAA010101AAA"), ["Emitidas", "Recibidas"])
+        self.assertEqual(self.src.years("AAA010101AAA", "Recibidas"),
+                         ["2026", "2027", "2028"])
+        self.assertEqual(len(self.src.months("AAA010101AAA", "Recibidas", "2026")), 12)
+
+    def test_con_la_bandera_solo_lo_que_tiene_comprobantes(self):
+        self.assertEqual(self.src.rfcs(solo_con_datos=True), ["AAA010101AAA"])
+        self.assertEqual(self.src.tipos("AAA010101AAA", solo_con_datos=True),
+                         ["Recibidas"])
+        self.assertEqual(
+            self.src.years("AAA010101AAA", "Recibidas", solo_con_datos=True),
+            ["2026"])
+        self.assertEqual(
+            self.src.months("AAA010101AAA", "Recibidas", "2026", solo_con_datos=True),
+            ["11"])
+
+    def test_un_zip_o_un_xml_en_subcarpeta_cuentan(self):
+        carpeta = os.path.join(self.root, "BBB010101BBB", "Emitidas", "2026", "01", "sub")
+        os.makedirs(carpeta)
+        open(os.path.join(carpeta, "lote.ZIP"), "w").close()
+        self.assertEqual(self.src.rfcs(solo_con_datos=True),
+                         ["AAA010101AAA", "BBB010101BBB"])
+        self.assertEqual(
+            self.src.months("BBB010101BBB", "Emitidas", "2026", solo_con_datos=True),
+            ["01"])
+
+    def test_otros_archivos_no_cuentan(self):
+        carpeta = os.path.join(self.root, "BBB010101BBB", "Emitidas", "2026", "01")
+        open(os.path.join(carpeta, "notas.txt"), "w").close()
+        self.assertEqual(self.src.rfcs(solo_con_datos=True), ["AAA010101AAA"])
+
+    def test_la_deteccion_de_boveda_no_depende_del_filtro(self):
+        # Una boveda recien armada, solo esqueleto, se sigue reconociendo.
+        vacia = os.path.join(self.root, "otra")
+        os.makedirs(os.path.join(vacia, "CCC010101CCC", "Emitidas", "2026", "01"))
+        # (ruta, se_ajusto): False = ya traia RFCs, se usa tal cual.
+        self.assertEqual(vault.resolve_vault_candidate(vacia), (vacia, False))
+        self.assertEqual(vault.FolderVaultSource(vacia).rfcs(), ["CCC010101CCC"])
+
+
 class TestBuildLoadFolders(_VaultTestCase):
     def setUp(self):
         super().setUp()
