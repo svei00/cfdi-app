@@ -120,6 +120,25 @@ class TestResumenCuadre(_ExcelTestCase):
         esperado = sum(f["Total"] for f in self.invoices)
         self.assertAlmostEqual(suma_meses, esperado, places=2)
 
+    def test_total_row_has_no_circular_reference(self):
+        # F2.11 Fase 1: el SUM de TOTAL no puede incluir su propia fila.
+        import re
+        wb = self._export(incluir_pt=True)
+        res = wb[pt_exporter.HOJA_RESUMEN]
+        total_row = next(r for r in range(1, res.max_row + 1)
+                         if res.cell(r, 1).value == "TOTAL")
+        self.assertEqual(total_row, res.max_row)
+        n_formulas = 0
+        for c in range(2, res.max_column + 1):
+            f = res.cell(total_row, c).value
+            self.assertIsInstance(f, str)
+            m = re.fullmatch(r"=SUM\([A-Z]+(\d+):[A-Z]+(\d+)\)", f)
+            self.assertIsNotNone(m, f)
+            self.assertLess(int(m.group(2)), total_row, f)
+            self.assertEqual(int(m.group(2)), total_row - 1, f)
+            n_formulas += 1
+        self.assertGreater(n_formulas, 0)
+
     def test_status_semaphore_colors_applied(self):
         wb = self._export(incluir_pt=True)
         det = wb[pt_exporter.HOJA_DETALLE]

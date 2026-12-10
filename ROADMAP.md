@@ -478,6 +478,9 @@ el botón "Guardar Excel…" lo use después; poner refs a None en el slot de
 >
 > **D49–D58** (F2.10, desglose de conceptos + complemento de combustible) están
 > definidas en `docs/design-f2.10-desglose-conceptos.md`.
+>
+> **D59–D65** (F2.11, correcciones de noviembre 2026) están definidas en
+> `docs/design-f2.11-correcciones-nov2026.md`.
 
 ## 8. Instrucciones para modelos constructores (de cualquier fase)
 

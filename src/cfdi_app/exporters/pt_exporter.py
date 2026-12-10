@@ -210,12 +210,15 @@ def _escribir_resumen(ws, resumen):
 
     # Fila de totales con SUM vivo (cuadre §17.9.1 visible en el propio Excel).
     if resumen:
-        total_row = ws.max_row + 1
+        # ultima se captura ANTES de escribir TOTAL: si no, ws.max_row ya
+        # incluye la fila de totales y el SUM se referencia a si mismo.
+        ultima = ws.max_row
+        total_row = ultima + 1
         ws.cell(row=total_row, column=1, value="TOTAL").font = Font(bold=True)
         for col in range(2, n_cols + 1):
             letra = get_column_letter(col)
             celda = ws.cell(row=total_row, column=col,
-                            value=f"=SUM({letra}2:{letra}{ws.max_row})")
+                            value=f"=SUM({letra}2:{letra}{ultima})")
             celda.number_format = _MONEDA
             celda.font = Font(bold=True)
 
