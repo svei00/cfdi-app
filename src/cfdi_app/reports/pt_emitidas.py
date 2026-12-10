@@ -25,6 +25,7 @@ ESTATUS_POR_COBRAR = "Por cobrar"
 ESTATUS_CANCELADO = base.ESTATUS_CANCELADO
 ESTATUS_REP_FUERA = "REP de factura fuera del lote"
 ESTATUS_SIN_IMPORTE = base.ESTATUS_SIN_IMPORTE   # D62: total 0, no suma nada
+ESTATUS_REEXPEDICION = base.ESTATUS_REEXPEDICION  # D63
 
 NIVEL = {
     ESTATUS_COBRADO: base.NIVEL_VERDE,
@@ -33,6 +34,7 @@ NIVEL = {
     ESTATUS_CANCELADO: base.NIVEL_ROJO,
     ESTATUS_REP_FUERA: base.NIVEL_AMBAR,
     ESTATUS_SIN_IMPORTE: base.NIVEL_AMBAR,
+    ESTATUS_REEXPEDICION: base.NIVEL_AMBAR,
 }
 
 _TOL = 0.005
@@ -113,6 +115,7 @@ def construir_detalle(parsed_data_list, rfc_sujeto):
     for r in reps_v:
         por_factura.setdefault(r["uuid_factura"], []).append(r)
     uuids_lote = {str(f.get("UUID", "")).strip().upper() for f in facturas}
+    uuids_todos = base.uuids_del_lote(parsed_data_list)
 
     detalle = []
     for f in facturas:
@@ -126,6 +129,9 @@ def construir_detalle(parsed_data_list, rfc_sujeto):
             saldo = 0.0
         elif abs(total) < _TOL:
             estatus, cobrado, iva_cob = ESTATUS_SIN_IMPORTE, 0.0, 0.0
+            saldo = 0.0
+        elif base.reexpedicion_fuera_del_lote(f, uuids_todos):
+            estatus, cobrado, iva_cob = ESTATUS_REEXPEDICION, 0.0, 0.0
             saldo = 0.0
         elif metodo == "PPD":
             propios = por_factura.get(uuid, [])
@@ -148,6 +154,9 @@ def construir_detalle(parsed_data_list, rfc_sujeto):
             "metodo": metodo, "total_mxn": total, "cobrado_mxn": cobrado,
             "iva_cobrado_mxn": iva_cob, "saldo_mxn": saldo,
             "estatus": estatus, "nivel": NIVEL[estatus],
+            "tipo_relacion": base._codigo(f.get("Tipo Relacion")) or "",
+            "uuid_original": str(f.get("UUID Relacion") or "").strip().upper(),
+            "es_reexpedicion": base.es_reexpedicion(f),
         })
 
     for r in reps_v:
@@ -160,6 +169,7 @@ def construir_detalle(parsed_data_list, rfc_sujeto):
             "cobrado_mxn": r["pagado_mxn"], "iva_cobrado_mxn": r["iva_mxn"],
             "saldo_mxn": 0.0, "estatus": ESTATUS_REP_FUERA,
             "nivel": NIVEL[ESTATUS_REP_FUERA],
+            "tipo_relacion": "", "uuid_original": "", "es_reexpedicion": False,
         })
     return detalle
 
@@ -178,6 +188,7 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto):
     por_factura = {}
     for r in reps_v:
         por_factura.setdefault(r["uuid_factura"], []).append(r)
+    uuids_todos = base.uuids_del_lote(parsed_data_list)
     ppd_lote = {str(f.get("UUID", "")).strip().upper() for f in facturas
                 if base._codigo(f.get("Metodo de Pago")) == "PPD"}
     uuids_lote = {str(f.get("UUID", "")).strip().upper() for f in facturas}
@@ -196,6 +207,8 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto):
         total = base._a_mxn(f.get("Total"), tc)
         if abs(total) < _TOL:
             continue  # D62: sin importe
+        if base.reexpedicion_fuera_del_lote(f, uuids_todos):
+            continue  # D63: reexpedicion de un pago anterior
         fm = fila(base._mes_de(f.get("Fecha Emision")))
         if base._codigo(f.get("Metodo de Pago")) == "PPD":
             fm["ppd_facturado"] += total

@@ -179,11 +179,18 @@ _COLS_DETALLE = [
     ("retenido_iva_mxn", "Retenido IVA", True),
     ("retenido_isr_mxn", "Retenido ISR", True),
     ("alerta_retencion_iva", "Alerta retención IVA", False),
+    # F2.11 (D63): reexpediciones visibles, al final.
+    ("tipo_relacion", "Tipo relación", False),
+    ("uuid_original", "UUID original", False),
+    ("reexpedicion_txt", "Reexpedición", False),
 ]
 _COL_ESTATUS_ECC = 20  # posicion 1-indexed de "Estatus ECC" en el detalle
 _COL_TOTAL_MXN = 13   # posicion 1-indexed de "Total MXN" en el detalle
 _COL_IVA_MXN = 12
 _COL_CONCILIADO = 15  # posicion 1-indexed de "Conciliado banco"
+_COL_ESTATUS = 14     # posicion 1-indexed de "Estatus" en el detalle
+_COL_ALERTA_RET = [c for c, _, _ in _COLS_DETALLE].index(
+    "alerta_retencion_iva") + 1
 
 # D59 (F2.11): la fila 1 de las hojas PT es SIEMPRE la linea de estatus SAT;
 # el encabezado va en la fila 2 y los datos desde la 3.
@@ -317,6 +324,9 @@ def _escribir_detalle(ws, detalle, sin_verificar=0):
             "retenido_iva_mxn": reg["retenido_iva_mxn"],
             "retenido_isr_mxn": reg["retenido_isr_mxn"],
             "alerta_retencion_iva": reg["alerta_retencion_iva"],
+            "tipo_relacion": reg["tipo_relacion"],
+            "uuid_original": reg["uuid_original"],
+            "reexpedicion_txt": _si_no(reg["es_reexpedicion"]),
         }
         ws.append([vista[clave] for clave, _, _ in _COLS_DETALLE])
 
@@ -332,7 +342,7 @@ def _escribir_detalle(ws, detalle, sin_verificar=0):
             celda_ecc.fill = fill_e
             celda_ecc.font = font_e
         if reg["alerta_retencion_iva"]:  # D62: que el contador lo vea
-            ws.cell(row=fila, column=len(_COLS_DETALLE)).fill = _FILL_AMBAR
+            ws.cell(row=fila, column=_COL_ALERTA_RET).fill = _FILL_AMBAR
         if reg["ecc_timbrado_otro_mes"]:  # F3: el contador debe verlo
             ws.cell(row=fila, column=_COL_ESTATUS_ECC + 1).fill = _FILL_AMBAR
         # Formato de moneda en las columnas de importe.
@@ -344,33 +354,44 @@ def _escribir_detalle(ws, detalle, sin_verificar=0):
         # ultima ANTES de escribir el bloque SUMIF (si no, la validacion de
         # datos cubriria tambien las filas de sumas).
         ultima = ws.max_row
-        _bloque_conciliacion(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima)
+        _bloque_conciliacion(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima,
+                             col_estatus=_COL_ESTATUS)
         _validacion_marca(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima)
 
     _autoajustar(ws, len(_COLS_DETALLE))
 
 
 def _bloque_conciliacion(ws, primera, ultima, col_total=None, col_iva=None,
-                         col_marca=None):
+                         col_marca=None, col_estatus=None):
     """Formulas VIVAS (§17.9.6): al marcar ✓ en 'Conciliado banco', estas
-    sumas recalculan solas en Excel. SUMIF se muestra como SUMAR.SI en un
-    Excel en español (el formato xlsx guarda el nombre canonico en ingles)."""
+    sumas recalculan solas en Excel. SUMIFS se muestra como SUMAR.SI.CONJUNTO
+    en un Excel en español (el xlsx guarda el nombre canonico en ingles).
+
+    F2.11 (D63): las filas con estatus Cancelado / Reexpedición / Sin importe
+    se EXCLUYEN de las sumas con criterios "<>" sobre la columna Estatus (los
+    importes mostrados no cambian)."""
     n_total = col_total or _COL_TOTAL_MXN
     col_total = get_column_letter(n_total)
     col_iva = get_column_letter(col_iva or _COL_IVA_MXN)
     col_marca = get_column_letter(col_marca or _COL_CONCILIADO)
+    col_est = get_column_letter(col_estatus or _COL_ESTATUS)
     rango_total = f"{col_total}{primera}:{col_total}{ultima}"
     rango_iva = f"{col_iva}{primera}:{col_iva}{ultima}"
     rango_marca = f"{col_marca}{primera}:{col_marca}{ultima}"
+    rango_est = f"{col_est}{primera}:{col_est}{ultima}"
+    # Un par rango,"<>Estatus" por cada estatus que no suma.
+    excluir = "".join(f',{rango_est},"<>{e}"' for e in pt.ESTATUS_EXCLUIDOS)
+    marca = f'{rango_marca},"{_MARCA_CONCILIADO}"'
 
     base = ultima + 2
     etiquetas_formulas = [
         ("Total conciliado (✓):",
-         f'=SUMIF({rango_marca},"{_MARCA_CONCILIADO}",{rango_total})'),
+         f'=SUMIFS({rango_total},{marca}{excluir})'),
         ("Total sin conciliar:",
-         f'=SUM({rango_total})-SUMIF({rango_marca},"{_MARCA_CONCILIADO}",{rango_total})'),
+         f'=SUMIFS({rango_total}{excluir})'
+         f'-SUMIFS({rango_total},{marca}{excluir})'),
         ("IVA conciliado (✓):",
-         f'=SUMIF({rango_marca},"{_MARCA_CONCILIADO}",{rango_iva})'),
+         f'=SUMIFS({rango_iva},{marca}{excluir})'),
     ]
     for i, (etiqueta, formula) in enumerate(etiquetas_formulas):
         r = base + i
@@ -503,6 +524,10 @@ _COLS_DETALLE_EMITIDAS = [
     ("saldo_mxn", "Saldo MXN", True),
     ("estatus", "Estatus", False),
     ("conciliado", "Conciliado banco", False),
+    # F2.11 (D63): reexpediciones visibles, al final.
+    ("tipo_relacion", "Tipo relación", False),
+    ("uuid_original", "UUID original", False),
+    ("reexpedicion_txt", "Reexpedición", False),
 ]
 _E_COL_COBRADO = 8
 _E_COL_IVA = 9
@@ -533,7 +558,8 @@ def _escribir_detalle_emitidas(ws, detalle, sin_verificar):
     ws.append([t for _, t, _ in _COLS_DETALLE_EMITIDAS])
     _estilo_encabezado(ws, n_cols)
     for reg in detalle:
-        vista = dict(reg, mes_txt=pt._mes_clave(reg["mes"]), conciliado="")
+        vista = dict(reg, mes_txt=pt._mes_clave(reg["mes"]), conciliado="",
+                     reexpedicion_txt=_si_no(reg["es_reexpedicion"]))
         ws.append([vista[c] for c, _, _ in _COLS_DETALLE_EMITIDAS])
         fila = ws.max_row
         fill, font = _SEMAFORO[reg["nivel"]]
@@ -547,7 +573,8 @@ def _escribir_detalle_emitidas(ws, detalle, sin_verificar):
         ultima = ws.max_row  # ANTES del bloque SUMIF
         _bloque_conciliacion(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima,
                              col_total=_E_COL_COBRADO, col_iva=_E_COL_IVA,
-                             col_marca=_E_COL_CONCILIADO)
+                             col_marca=_E_COL_CONCILIADO,
+                             col_estatus=_E_COL_ESTATUS)
         _validacion_marca(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima,
                           col_marca=_E_COL_CONCILIADO)
     _autoajustar(ws, n_cols)

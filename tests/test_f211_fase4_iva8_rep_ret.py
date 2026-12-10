@@ -50,15 +50,26 @@ def _rep(uuid, doc, emisor, pagado, iva16, forma="03 - x",
     return d
 
 
+def _REEXP(original):
+    return {"Tipo Relacion": "04", "UUID Relacion": original}
+
+
 def _noviembre_recibidas():
     return [
         _fac("EB2AE771", JOSEFINA, 9660.0, iva8=772.80, clave="72141702",
              **{"Retenido ISR": 120.75}),
         _fac("6B0A53C5", JOSEFINA, 6440.0, iva8=515.20, clave="72141702"),
-        _fac("OTRA0001", "CCC030303CCC", 1170.0, iva16=187.20),
-        _fac("36F93CC8", "BANAMEX0001AA", 0.01, descuento=0.01, total=0.0),
-        _fac("4763A9B1", "BANAMEX0001AA", 0.01, descuento=0.01, total=0.0),
-        _fac("A0AFCF28", "BANAMEX0001AA", 0.01, descuento=0.01, total=0.0),
+        # Banamex: tres reexpediciones (TipoRelacion 04) de pagos de otro lote.
+        _fac("286223E7", "BNM840515VB1", 390.0, iva16=62.40, **_REEXP("BEF107EB")),
+        _fac("61B17105", "BNM840515VB1", 390.0, iva16=62.40, **_REEXP("FBCD1A17")),
+        _fac("CCA9B3C0", "BNM840515VB1", 390.0, iva16=62.40, **_REEXP("5FEA3FF1")),
+        # Banamex: tres de 0.00 (tambien reexpediciones) = Sin importe.
+        _fac("36F93CC8", "BNM840515VB1", 0.01, descuento=0.01, total=0.0,
+             **_REEXP("8E8B3238")),
+        _fac("4763A9B1", "BNM840515VB1", 0.01, descuento=0.01, total=0.0,
+             **_REEXP("18DE3E9B")),
+        _fac("A0AFCF28", "BNM840515VB1", 0.01, descuento=0.01, total=0.0,
+             **_REEXP("3AB36A28")),
         _fac("E012EFDD", "CFE370814QI0", 2457.8, iva16=393.22,
              metodo="PPD - x", forma="99 - x", fecha="25/11/2026"),
         _rep("REP-CFE", "E012EFDD", "CFE370814QI0", 2851.0, 393.22),
@@ -74,11 +85,12 @@ class TestNoviembreRecibidas(unittest.TestCase):
         self.pagos = [d for d in self.lote if d["CFDI_Type"] == "Pago"]
         self.res = pt.construir_resumen_mensual(self.lote, SUJETO, self.pagos)
 
-    def test_iva_neto_y_acreditable_intermedios(self):
+    def test_iva_neto_y_acreditable_finales(self):
+        # Valores FINALES de noviembre (Fase 5): sin las reexpediciones.
         self.assertEqual(len(self.res), 1)
         f = self.res[0]
-        self.assertAlmostEqual(f["iva_neto"], 1475.20, 2)
-        self.assertAlmostEqual(f["iva_acreditable_estimado"], 1922.07, 2)
+        self.assertAlmostEqual(f["iva_neto"], 1288.00, 2)
+        self.assertAlmostEqual(f["iva_acreditable_estimado"], 1734.87, 2)
 
     def test_rep_de_otro_mes_cuenta_en_su_mes(self):
         f = self.res[0]
@@ -127,7 +139,7 @@ class TestAlertaRetencion(unittest.TestCase):
                          "Falta retención de IVA (esperada 515.20)")
         self.assertEqual(det["6B0A53C5"]["alerta_retencion_iva"],
                          "Falta retención de IVA (esperada 343.47)")
-        self.assertEqual(det["OTRA0001"]["alerta_retencion_iva"], "")
+        self.assertEqual(det["286223E7"]["alerta_retencion_iva"], "")
 
     def test_no_dispara_con_72102900(self):
         f = _fac("X", JOSEFINA, 1000.0, iva16=160.0, clave="72102900")
@@ -183,16 +195,18 @@ class TestExcelRecibidas(unittest.TestCase):
         self.assertEqual(enc[16], "IVA acreditable estimado + monedero")
         self.assertEqual(enc[12], "IVA acreditable estimado")
         det = [c.value for c in self.wb[pt_exporter.HOJA_DETALLE][2]]
-        self.assertEqual(det[-3:], ["Retenido IVA", "Retenido ISR",
-                                    "Alerta retención IVA"])
+        self.assertEqual(det[-6:-3], ["Retenido IVA", "Retenido ISR",
+                                      "Alerta retención IVA"])
+        self.assertEqual(det[-3:], ["Tipo relación", "UUID original",
+                                    "Reexpedición"])
         self.assertEqual(det[14], "Conciliado banco")
 
     def test_resumen_valores(self):
         res = self.wb[pt_exporter.HOJA_RESUMEN]
         enc = [c.value for c in res[2]]
         fila = dict(zip(enc, [c.value for c in res[3]]))
-        self.assertAlmostEqual(fila["IVA neto"], 1475.20, 2)
-        self.assertAlmostEqual(fila["IVA acreditable estimado"], 1922.07, 2)
+        self.assertAlmostEqual(fila["IVA neto"], 1288.00, 2)
+        self.assertAlmostEqual(fila["IVA acreditable estimado"], 1734.87, 2)
         total = [c.value for c in res[4]]
         self.assertEqual(total[0], "TOTAL")
         self.assertEqual(total[-1], "=SUM(T3:T3)")
@@ -209,7 +223,7 @@ class TestExcelRecibidas(unittest.TestCase):
         self.assertEqual(sin[0][i_est].fill.fgColor.rgb, "00FFEB9C")
         orfano = [f for f in datos if f[i_met] == "REP de factura fuera del lote"]
         self.assertEqual(len(orfano), 1)
-        alertas = [f[-1] for f in datos if f[-1]]
+        alertas = [f[-4] for f in datos if f[-4]]
         self.assertEqual(sorted(alertas), ["Falta retención de IVA (esperada 343.47)",
                                            "Falta retención de IVA (esperada 515.20)"])
 

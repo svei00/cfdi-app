@@ -131,6 +131,12 @@ ESTATUS_CANCELADO = "Cancelado, excluido"
 # D62: CFDI con total 0 (p. ej. SubTotal 0.01 menos Descuento 0.01): no aporta
 # a ninguna suma; se muestra en ambar para que el contador lo vea.
 ESTATUS_SIN_IMPORTE = "Sin importe"
+# D63: reexpedicion (TipoRelacion 04) cuyo CFDI original NO esta en el lote: el
+# pago ya se acredito/dedujo en el mes del original, aqui se muestra pero no
+# suma a NADA (ni IVA).
+ESTATUS_REEXPEDICION = "Reexpedición de pago anterior"
+TIPO_RELACION_REEXPEDICION = "04"
+# Limite conocido: el parser solo captura el PRIMER CfdiRelacionado.
 # D62: etiqueta (columna Metodo del Detalle) de un REP recibido cuya factura
 # NO esta en el lote (p. ej. pago de noviembre de una factura de octubre).
 ETIQUETA_REP_FUERA = "REP de factura fuera del lote"
@@ -161,6 +167,9 @@ ESTATUS_ECC_DEDUCIBLE = "Combustible monedero: deducible"
 ESTATUS_ECC_PENDIENTE = (
     "Combustible monedero: pendiente de verificar fundamento")
 
+# Estatus que el Detalle muestra pero que NO suman a nada (ni a la conciliacion).
+ESTATUS_EXCLUIDOS = (ESTATUS_CANCELADO, ESTATUS_REEXPEDICION, ESTATUS_SIN_IMPORTE)
+
 # Nivel de semaforo por estatus (el exporter traduce a color).
 NIVEL_VERDE = "verde"
 NIVEL_ROJO = "rojo"
@@ -169,6 +178,7 @@ NIVEL_AMBAR = "ambar"
 ESTATUS_NIVEL = {
     ESTATUS_CANCELADO: NIVEL_ROJO,
     ESTATUS_SIN_IMPORTE: NIVEL_AMBAR,
+    ESTATUS_REEXPEDICION: NIVEL_AMBAR,
     ESTATUS_DEDUCIBLE: NIVEL_VERDE,
     ESTATUS_NO_DED_GENERICO: NIVEL_ROJO,
     ESTATUS_NO_DED_COMBUSTIBLE: NIVEL_ROJO,
@@ -225,6 +235,29 @@ def estatus_sin_verificar(records):
         if estado in _ESTADOS_SAT_SIN_VERIFICAR:
             n += 1
     return n
+
+
+def uuids_del_lote(parsed_data_list):
+    """UUID (mayusculas) de todos los comprobantes tipo Invoice del lote."""
+    return {str(d.get("UUID", "")).strip().upper()
+            for d in parsed_data_list or []
+            if d.get("CFDI_Type") == "Invoice" and d.get("UUID")}
+
+
+def es_reexpedicion(cfdi):
+    """D63 (compartido por PT-Recibidas y PT-Emitidas): CFDI con
+    TipoRelacion 04 (sustitucion de los CFDI previos)."""
+    return _codigo(cfdi.get("Tipo Relacion")) == TIPO_RELACION_REEXPEDICION
+
+
+def reexpedicion_fuera_del_lote(cfdi, uuids_lote):
+    """D63: reexpedicion cuyo UUID original NO esta en el lote. Si el original
+    SI esta, el sustituto cuenta normal (el original deberia venir Cancelado y
+    D59 lo saca). `uuids_lote` None = no se sabe -> False."""
+    if uuids_lote is None or not es_reexpedicion(cfdi):
+        return False
+    original = str(cfdi.get("UUID Relacion") or "").strip().upper()
+    return bool(original) and original not in uuids_lote
 
 
 def _iva_factura(cfdi):
@@ -328,7 +361,8 @@ def _estatus_ecc(estatus_comision, cargas):
     if not cargas:
         return ""
     if estatus_comision in (ESTATUS_NO_DED_GENERICO, ESTATUS_PROVISIONADO,
-                            ESTATUS_CANCELADO, ESTATUS_SIN_IMPORTE):
+                            ESTATUS_CANCELADO, ESTATUS_SIN_IMPORTE,
+                            ESTATUS_REEXPEDICION):
         return estatus_comision
     return ESTATUS_ECC_DEDUCIBLE if ecc_fundamentado() else ESTATUS_ECC_PENDIENTE
 
@@ -425,7 +459,7 @@ def _forma_efectiva(metodo, forma_factura, pagos):
     return forma_factura, True  # PUE (o sin metodo): la de la factura
 
 
-def clasificar_recibida(factura, indice_pagos, rfc_sujeto=None):
+def clasificar_recibida(factura, indice_pagos, rfc_sujeto=None, uuids_lote=None):
     """Clasifica UNA factura recibida (tipo I). Devuelve un dict con los datos
     base + campos derivados + estatus + nivel de semaforo. No decide color
     (eso es del exporter)."""
@@ -444,7 +478,8 @@ def clasificar_recibida(factura, indice_pagos, rfc_sujeto=None):
     estatus = _estatus(
         receptor=receptor, metodo=metodo, forma_efectiva=forma_efectiva,
         tiene_rep=tiene_rep, total_mxn=total_mxn, combustible=combustible,
-        cancelado=esta_cancelado(factura))
+        cancelado=esta_cancelado(factura),
+        reexpedicion=reexpedicion_fuera_del_lote(factura, uuids_lote))
 
     ecc = _ecc_totales(factura, tc)
     ecc_estatus = _estatus_ecc(estatus, ecc["ecc_cargas"])
@@ -491,11 +526,15 @@ def clasificar_recibida(factura, indice_pagos, rfc_sujeto=None):
         "retenido_isr_mxn": _a_mxn(factura.get("Retenido ISR"), tc),
         "alerta_retencion_iva": alerta_retencion_iva(factura, rfc_sujeto),
         "es_rep_huerfano": False,
+        # --- F2.11 (D63): visibilidad de reexpediciones, claves NUEVAS
+        "tipo_relacion": _codigo(factura.get("Tipo Relacion")) or "",
+        "uuid_original": str(factura.get("UUID Relacion") or "").strip().upper(),
+        "es_reexpedicion": es_reexpedicion(factura),
     }
 
 
 def _estatus(receptor, metodo, forma_efectiva, tiene_rep, total_mxn, combustible,
-             cancelado=False):
+             cancelado=False, reexpedicion=False):
     """Maquina de decision, en orden de prioridad (mas duro/especifico gana).
     Cada rama cita su regla."""
     # D59: cancelado ante el SAT gana sobre todo lo demas.
@@ -505,6 +544,10 @@ def _estatus(receptor, metodo, forma_efectiva, tiene_rep, total_mxn, combustible
     # D62: total cero -> no aporta a nada.
     if abs(total_mxn) < 0.005:
         return ESTATUS_SIN_IMPORTE
+
+    # D63: reexpedicion de un pago anterior (original fuera del lote).
+    if reexpedicion:
+        return ESTATUS_REEXPEDICION
 
     # XAXX: receptor generico -> no deducible pase lo que pase (CFF 29-A-IV).
     if receptor in (RFC_GENERICO, RFC_GENERICO_EXTRANJERO):
@@ -642,6 +685,7 @@ def _registro_rep_huerfano(pago):
         "retenido_isr_mxn": _a_mxn(_suma_claves(pago, "Ret ISR ", " Importe"), tc),
         "alerta_retencion_iva": "",
         "es_rep_huerfano": True,
+        "tipo_relacion": "", "uuid_original": "", "es_reexpedicion": False,
     }
 
 
@@ -656,7 +700,9 @@ def construir_detalle(parsed_data_list, rfc_sujeto=None, pagos_data=None):
                       if d.get("CFDI_Type") == "Pago"]
     indice = indexar_pagos_por_uuid(pagos_data)
     facturas, _ = separar_recibidas(parsed_data_list, rfc_sujeto)
-    detalle = [clasificar_recibida(f, indice, rfc_sujeto) for f in facturas]
+    uuids_lote = uuids_del_lote(parsed_data_list)
+    detalle = [clasificar_recibida(f, indice, rfc_sujeto, uuids_lote)
+               for f in facturas]
     marcar_posibles_duplicados(detalle, facturas)
     detalle.extend(_registro_rep_huerfano(p)
                    for p in _rep_huerfanos(pagos_data, facturas, rfc_sujeto))
@@ -763,8 +809,9 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto=None, pagos_data=None
         return filas.setdefault(mes_clave, _fila_resumen_vacia(mes_clave))
 
     for reg in detalle:
-        if reg["estatus"] in (ESTATUS_CANCELADO, ESTATUS_SIN_IMPORTE):
-            continue  # D59/D62: visible en el Detalle, fuera de toda suma
+        if reg["estatus"] in (ESTATUS_CANCELADO, ESTATUS_SIN_IMPORTE,
+                              ESTATUS_REEXPEDICION):
+            continue  # D59/D62/D63: visible en el Detalle, fuera de toda suma
         if reg["es_rep_huerfano"]:
             # REP de factura fuera del lote: cuenta en el mes de FechaPago.
             f = fila(_mes_clave(reg["mes"]))
