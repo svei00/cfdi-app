@@ -125,6 +125,14 @@ ESTATUS_NO_DED_COMBUSTIBLE = "No deducible: combustible en efectivo"
 ESTATUS_NO_DED_EFECTIVO = "No deducible: efectivo > $2,000"
 ESTATUS_PROVISIONADO = "Provisionado: PPD sin REP en el lote"
 ESTATUS_INDETERMINADO = "Indeterminado: forma de pago 99"
+# D59 (F2.11): un CFDI cancelado ante el SAT NUNCA suma al PT; sigue visible
+# en el Detalle para que el contador lo vea.
+ESTATUS_CANCELADO = "Cancelado, excluido"
+
+# Valores de la columna "Estado SAT" (los escribe sat_status; se repiten aqui
+# como texto para que esta capa pura no dependa de la red).
+ESTADO_SAT_CANCELADO = "Cancelado"
+_ESTADOS_SAT_SIN_VERIFICAR = ("", "error")
 
 # Estatus de las CARGAS de un estado de cuenta de monedero (F2.10 etapa 4).
 # Si la comision del CFDI es XAXX o PPD sin REP, las cargas heredan ese estatus.
@@ -138,6 +146,7 @@ NIVEL_ROJO = "rojo"
 NIVEL_AMBAR = "ambar"
 
 ESTATUS_NIVEL = {
+    ESTATUS_CANCELADO: NIVEL_ROJO,
     ESTATUS_DEDUCIBLE: NIVEL_VERDE,
     ESTATUS_NO_DED_GENERICO: NIVEL_ROJO,
     ESTATUS_NO_DED_COMBUSTIBLE: NIVEL_ROJO,
@@ -177,6 +186,23 @@ def _num(valor, default=0.0):
         return float(valor)
     except (TypeError, ValueError):
         return default
+
+
+def esta_cancelado(registro):
+    """D59: True si el CFDI esta Cancelado ante el SAT (columna Estado SAT)."""
+    estado = str((registro or {}).get("Estado SAT") or "").strip().lower()
+    return estado == ESTADO_SAT_CANCELADO.lower()
+
+
+def estatus_sin_verificar(records):
+    """D59: cuantos CFDI (facturas, NC, REP) tienen Estado SAT vacio o Error,
+    es decir, no se pudo saber si estan cancelados."""
+    n = 0
+    for r in records or []:
+        estado = str(r.get("Estado SAT") or "").strip().lower()
+        if estado in _ESTADOS_SAT_SIN_VERIFICAR:
+            n += 1
+    return n
 
 
 def _a_mxn(importe, tipo_cambio):
@@ -245,7 +271,8 @@ def _estatus_ecc(estatus_comision, cargas):
     solo cuando F1-F4 estan verificados, ambar mientras falte alguno."""
     if not cargas:
         return ""
-    if estatus_comision in (ESTATUS_NO_DED_GENERICO, ESTATUS_PROVISIONADO):
+    if estatus_comision in (ESTATUS_NO_DED_GENERICO, ESTATUS_PROVISIONADO,
+                            ESTATUS_CANCELADO):
         return estatus_comision
     return ESTATUS_ECC_DEDUCIBLE if ecc_fundamentado() else ESTATUS_ECC_PENDIENTE
 
@@ -308,6 +335,8 @@ def indexar_pagos_por_uuid(pagos_data):
     la forma de pago real del REP (FormaDePagoP)."""
     indice = {}
     for pago in pagos_data or []:
+        if esta_cancelado(pago):
+            continue  # D59: un REP cancelado no es un pago
         uuid_factura = str(pago.get("IdDocumento Relacionado", "")).strip().upper()
         if not uuid_factura:
             continue
@@ -355,7 +384,8 @@ def clasificar_recibida(factura, indice_pagos):
 
     estatus = _estatus(
         receptor=receptor, metodo=metodo, forma_efectiva=forma_efectiva,
-        tiene_rep=tiene_rep, total_mxn=total_mxn, combustible=combustible)
+        tiene_rep=tiene_rep, total_mxn=total_mxn, combustible=combustible,
+        cancelado=esta_cancelado(factura))
 
     ecc = _ecc_totales(factura, tc)
     ecc_estatus = _estatus_ecc(estatus, ecc["ecc_cargas"])
@@ -400,9 +430,14 @@ def clasificar_recibida(factura, indice_pagos):
     }
 
 
-def _estatus(receptor, metodo, forma_efectiva, tiene_rep, total_mxn, combustible):
+def _estatus(receptor, metodo, forma_efectiva, tiene_rep, total_mxn, combustible,
+             cancelado=False):
     """Maquina de decision, en orden de prioridad (mas duro/especifico gana).
     Cada rama cita su regla."""
+    # D59: cancelado ante el SAT gana sobre todo lo demas.
+    if cancelado:
+        return ESTATUS_CANCELADO
+
     # XAXX: receptor generico -> no deducible pase lo que pase (CFF 29-A-IV).
     if receptor in (RFC_GENERICO, RFC_GENERICO_EXTRANJERO):
         return ESTATUS_NO_DED_GENERICO
@@ -594,6 +629,8 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto=None, pagos_data=None
         return filas.setdefault(mes_clave, _fila_resumen_vacia(mes_clave))
 
     for reg in detalle:
+        if reg["estatus"] == ESTATUS_CANCELADO:
+            continue  # D59: visible en el Detalle, fuera de toda suma
         mes_emision = _mes_clave(reg["mes"])
         f = fila(mes_emision)
         f["subtotal_neto"] += reg["subtotal_mxn"]
@@ -630,6 +667,8 @@ def construir_resumen_mensual(parsed_data_list, rfc_sujeto=None, pagos_data=None
 
     # Notas de credito: netean en el mes del evento (D33/R5).
     for nc in notas_credito:
+        if esta_cancelado(nc):
+            continue  # D59: una NC cancelada no netea nada
         tc = nc.get("Tipo De Cambio", 1.0)
         f = fila(_mes_clave(_mes_de(nc.get("Fecha Emision"))))
         total_nc = _a_mxn(nc.get("Total"), tc)

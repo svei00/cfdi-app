@@ -228,7 +228,7 @@ class TestExcelDelPt(unittest.TestCase):
 
     def test_resumen_trae_columnas_nuevas_y_formula_viva(self):
         ws = self.wb[pt_exporter.HOJA_RESUMEN]
-        enc = [c.value for c in ws[1]]
+        enc = [c.value for c in ws[2]]
         self.assertIn("Combustible monedero", enc)
         self.assertIn("IVA combustible monedero", enc)
         self.assertTrue(any(str(e).startswith("IVA monedero acreditable")
@@ -238,26 +238,26 @@ class TestExcelDelPt(unittest.TestCase):
         col_iva = enc.index("IVA acreditable estimado") + 1
         col_mon = next(i for i, e in enumerate(enc, start=1)
                        if str(e).startswith("IVA monedero acreditable"))
-        celda = ws.cell(row=2, column=col_formula).value
+        celda = ws.cell(row=3, column=col_formula).value
         letra = openpyxl.utils.get_column_letter
-        self.assertEqual(celda, f"={letra(col_iva)}2+{letra(col_mon)}2")
-        # El monto del monedero esta en junio (fila 2) como valor, no formula.
+        self.assertEqual(celda, f"={letra(col_iva)}3+{letra(col_mon)}3")
+        # El monto del monedero esta en junio (fila 3) como valor, no formula.
         self.assertAlmostEqual(
-            ws.cell(row=2, column=enc.index("Combustible monedero") + 1).value,
+            ws.cell(row=3, column=enc.index("Combustible monedero") + 1).value,
             28185.69, 2)
 
     def test_las_columnas_de_siempre_no_se_movieron(self):
         ws = self.wb[pt_exporter.HOJA_RESUMEN]
-        enc = [c.value for c in ws[1]]
+        enc = [c.value for c in ws[2]]
         self.assertEqual(enc[0], "Mes")
         self.assertEqual(enc[12], "IVA acreditable estimado")
-        det = [c.value for c in self.wb[pt_exporter.HOJA_DETALLE][1]]
+        det = [c.value for c in self.wb[pt_exporter.HOJA_DETALLE][2]]
         self.assertEqual(det[14], "Conciliado banco")
         self.assertEqual(det[19], "Estatus ECC")
 
     def test_detalle_marca_estatus_ecc_y_timbrado(self):
         ws = self.wb[pt_exporter.HOJA_DETALLE]
-        filas = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
+        filas = [[c.value for c in r] for r in ws.iter_rows(min_row=3)]
         junio = next(f for f in filas if f[1] == UUID_JUNIO)
         self.assertEqual(junio[15], 33)
         self.assertEqual(junio[19], pt.ESTATUS_ECC_PENDIENTE)

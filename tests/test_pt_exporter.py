@@ -94,11 +94,11 @@ class TestConciliadoBancoVivo(_ExcelTestCase):
     def test_detalle_has_conciliado_column_empty_for_user(self):
         wb = self._export(incluir_pt=True)
         det = wb[pt_exporter.HOJA_DETALLE]
-        encabezados = [det.cell(1, c).value for c in range(1, det.max_column + 1)]
+        encabezados = [det.cell(2, c).value for c in range(1, det.max_column + 1)]
         self.assertIn("Conciliado banco", encabezados)
         # La columna arranca vacía: la marca la pone el usuario.
         col = encabezados.index("Conciliado banco") + 1
-        self.assertIsNone(det.cell(2, col).value)
+        self.assertIsNone(det.cell(3, col).value)
 
 
 class TestResumenCuadre(_ExcelTestCase):
@@ -106,13 +106,13 @@ class TestResumenCuadre(_ExcelTestCase):
         # Criterio §17.9.1: el resumen cuadra contra los datos de origen.
         wb = self._export(incluir_pt=True)
         res = wb[pt_exporter.HOJA_RESUMEN]
-        encabezados = [res.cell(1, c).value for c in range(1, res.max_column + 1)]
+        encabezados = [res.cell(2, c).value for c in range(1, res.max_column + 1)]
         col_total_neto = encabezados.index("Total neto") + 1
 
         # Suma de "Total neto" de las filas de mes (excluye encabezado y la
         # fila TOTAL final, que es una fórmula).
         suma_meses = 0.0
-        for r in range(2, res.max_row):  # sin la fila TOTAL
+        for r in range(3, res.max_row):  # sin la fila TOTAL
             val = res.cell(r, col_total_neto).value
             if isinstance(val, (int, float)):
                 suma_meses += val
@@ -134,6 +134,7 @@ class TestResumenCuadre(_ExcelTestCase):
             self.assertIsInstance(f, str)
             m = re.fullmatch(r"=SUM\([A-Z]+(\d+):[A-Z]+(\d+)\)", f)
             self.assertIsNotNone(m, f)
+            self.assertEqual(int(m.group(1)), 3, f)
             self.assertLess(int(m.group(2)), total_row, f)
             self.assertEqual(int(m.group(2)), total_row - 1, f)
             n_formulas += 1
@@ -142,10 +143,10 @@ class TestResumenCuadre(_ExcelTestCase):
     def test_status_semaphore_colors_applied(self):
         wb = self._export(incluir_pt=True)
         det = wb[pt_exporter.HOJA_DETALLE]
-        encabezados = [det.cell(1, c).value for c in range(1, det.max_column + 1)]
+        encabezados = [det.cell(2, c).value for c in range(1, det.max_column + 1)]
         col_estatus = encabezados.index("Estatus") + 1
         colores = {det.cell(r, col_estatus).fill.fgColor.rgb
-                   for r in range(2, 2 + len(self.invoices))}
+                   for r in range(3, 3 + len(self.invoices))}
         # Deben aparecer los tres colores de semáforo (verde/rojo/ámbar).
         self.assertIn("00C6EFCE", colores)  # verde
         self.assertIn("00FFC7CE", colores)  # rojo

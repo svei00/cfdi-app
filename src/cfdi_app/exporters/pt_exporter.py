@@ -155,30 +155,50 @@ _COL_TOTAL_MXN = 13   # posicion 1-indexed de "Total MXN" en el detalle
 _COL_IVA_MXN = 12
 _COL_CONCILIADO = 15  # posicion 1-indexed de "Conciliado banco"
 
+# D59 (F2.11): la fila 1 de las hojas PT es SIEMPRE la linea de estatus SAT;
+# el encabezado va en la fila 2 y los datos desde la 3.
+_FILA_ENCABEZADO = 2
+_PRIMERA_FILA_DATOS = 3
+
 
 def _si_no(valor):
     return "Sí" if valor else "No"
 
 
+def _escribir_banner_sat(ws, sin_verificar, num_cols):
+    """Fila 1: aviso ambar si hay CFDI sin estatus SAT verificado (no se
+    pueden excluir los cancelados); si no, una linea simple de verificado."""
+    if sin_verificar > 0:
+        texto = (f"Estatus SAT sin verificar ({sin_verificar} CFDI): los "
+                 "cancelados no se pueden excluir. Pulsa Verificar estatus "
+                 "SAT y vuelve a guardar.")
+        for col in range(1, num_cols + 1):
+            ws.cell(row=1, column=col).fill = _FILL_AMBAR
+        celda = ws.cell(row=1, column=1, value=texto)
+        celda.font = Font(bold=True, color="9C6500")
+    else:
+        ws.cell(row=1, column=1, value="Estatus SAT verificado")
+
+
 def _estilo_encabezado(ws, num_cols):
     for col in range(1, num_cols + 1):
-        celda = ws.cell(row=1, column=col)
+        celda = ws.cell(row=_FILA_ENCABEZADO, column=col)
         celda.fill = _FILL_HEADER
         celda.font = _FONT_HEADER
         celda.alignment = Alignment(horizontal="center", vertical="center",
                                     wrap_text=True)
-    ws.freeze_panes = "A2"  # encabezados siempre visibles al hacer scroll
+    ws.freeze_panes = f"A{_PRIMERA_FILA_DATOS}"  # banner + encabezados siempre visibles al hacer scroll
 
 
 def _autoajustar(ws, num_cols, ancho_max=48):
     for col in range(1, num_cols + 1):
         letra = get_column_letter(col)
-        largo = max((len(str(c.value)) for c in ws[letra] if c.value is not None),
+        largo = max((len(str(c.value)) for c in ws[letra][1:] if c.value is not None),  # sin el banner de la fila 1
                     default=10)
         ws.column_dimensions[letra].width = min(largo + 2, ancho_max)
 
 
-def _escribir_resumen(ws, resumen):
+def _escribir_resumen(ws, resumen, sin_verificar=0):
     n_pure = len(_COLS_RESUMEN)
     n_cols = n_pure + 1  # + columna de formula viva
     claves = [c for c, _ in _COLS_RESUMEN]
@@ -191,11 +211,12 @@ def _escribir_resumen(ws, resumen):
         # Solo la columna que depende de la verificacion lleva la nota.
         i = claves.index("iva_monedero_acreditable")
         titulos[i] += _NOTA_PENDIENTE
+    _escribir_banner_sat(ws, sin_verificar, n_cols)
     ws.append(titulos + [_TITULO_IVA_CON_MONEDERO])
     _estilo_encabezado(ws, n_cols)
     if pendiente:
         for clave in _CLAVES_MONEDERO_RESUMEN:
-            celda = ws.cell(row=1, column=claves.index(clave) + 1)
+            celda = ws.cell(row=_FILA_ENCABEZADO, column=claves.index(clave) + 1)
             celda.fill = PatternFill("solid", fgColor="9C6500")
 
     for fila in resumen:
@@ -204,7 +225,7 @@ def _escribir_resumen(ws, resumen):
                   + [f"={letra_iva}{r}+{letra_mon}{r}"])
 
     # Formato de moneda a todas las columnas numericas (todas menos "Mes").
-    for row in range(2, ws.max_row + 1):
+    for row in range(_PRIMERA_FILA_DATOS, ws.max_row + 1):
         for col in range(2, n_cols + 1):
             ws.cell(row=row, column=col).number_format = _MONEDA
 
@@ -218,14 +239,15 @@ def _escribir_resumen(ws, resumen):
         for col in range(2, n_cols + 1):
             letra = get_column_letter(col)
             celda = ws.cell(row=total_row, column=col,
-                            value=f"=SUM({letra}2:{letra}{ultima})")
+                            value=f"=SUM({letra}{_PRIMERA_FILA_DATOS}:{letra}{ultima})")
             celda.number_format = _MONEDA
             celda.font = Font(bold=True)
 
     _autoajustar(ws, n_cols)
 
 
-def _escribir_detalle(ws, detalle):
+def _escribir_detalle(ws, detalle, sin_verificar=0):
+    _escribir_banner_sat(ws, sin_verificar, len(_COLS_DETALLE))
     ws.append([titulo for _, titulo, _ in _COLS_DETALLE])
     _estilo_encabezado(ws, len(_COLS_DETALLE))
 
@@ -276,8 +298,11 @@ def _escribir_detalle(ws, detalle):
                 ws.cell(row=fila, column=col).number_format = _MONEDA
 
     if detalle:
-        _bloque_conciliacion(ws, primera=2, ultima=ws.max_row)
-        _validacion_marca(ws, primera=2, ultima=ws.max_row)
+        # ultima ANTES de escribir el bloque SUMIF (si no, la validacion de
+        # datos cubriria tambien las filas de sumas).
+        ultima = ws.max_row
+        _bloque_conciliacion(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima)
+        _validacion_marca(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima)
 
     _autoajustar(ws, len(_COLS_DETALLE))
 
@@ -391,7 +416,10 @@ def escribir_hojas_pt_recibidas(workbook, invoice_data_list, pagos_data_list):
         return False  # el lote no tiene facturas recibidas para este sujeto
 
     resumen = pt.construir_resumen_mensual(parsed, rfc_sujeto, pagos_data_list or [])
-    _escribir_resumen(workbook.create_sheet(HOJA_RESUMEN), resumen)
-    _escribir_detalle(workbook.create_sheet(HOJA_DETALLE), detalle)
+    facturas, notas = pt.separar_recibidas(parsed, rfc_sujeto)
+    reps = [p for p in (pagos_data_list or []) if pt._es_recibida(p, rfc_sujeto)]
+    sin_verificar = pt.estatus_sin_verificar(facturas + notas + reps)
+    _escribir_resumen(workbook.create_sheet(HOJA_RESUMEN), resumen, sin_verificar)
+    _escribir_detalle(workbook.create_sheet(HOJA_DETALLE), detalle, sin_verificar)
     _escribir_fundamentos(workbook.create_sheet(HOJA_FUNDAMENTOS))
     return True
