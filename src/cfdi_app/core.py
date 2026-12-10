@@ -28,7 +28,7 @@ from cfdi_app.exporters.csv_exporter import export_rows_to_csv
 from cfdi_app.constants import (
     INVOICE_COLUMN_ORDER, PAGOS_COLUMN_ORDER, INTERNAL_ONLY_FIELDS,
 )
-from cfdi_app import paths, settings
+from cfdi_app import paths, settings, vault
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +145,9 @@ class ProcessResult:
         self.processed_count = 0
         self.error_count = 0
         self.errors = []  # lista de tuplas (archivo_o_etiqueta, razon)
+        # F2.11 (D60): carpetas validas que se recorrieron; de aqui sale el
+        # sujeto del PT (RFC y Emitidas/Recibidas) cuando son de la boveda.
+        self.source_folders = []
 
     @property
     def has_data(self):
@@ -243,6 +246,7 @@ def process_path(input_folder, on_log=None, on_progress=None):
         result.errors.append((str(input_folder), "Ruta invalida o no es un directorio"))
         return result
 
+    result.source_folders = [input_folder]
     targets = _collect_target_files(input_folder)
     total = len(targets)
     log(f"Escaneando directorio: {input_folder} ({total} archivo(s) encontrados)")
@@ -277,6 +281,7 @@ def process_paths(folders, on_log=None, on_progress=None):
             log(f"Ruta invalida: {folder}")
             result.errors.append((str(folder), "Ruta invalida o no es un directorio"))
             continue
+        result.source_folders.append(folder)
         for path in _collect_target_files(folder):
             key = os.path.normcase(os.path.abspath(path))
             if key not in seen:
@@ -384,7 +389,41 @@ def build_default_filename(parsed_data_list):
     return f"{rfc_part}_{type_part}_{date_part}.xlsx"
 
 
-def export_report(result, output_path):
+_TIPOS_PT = ("Emitidas", "Recibidas")
+
+
+def resolver_sujeto_pt(result, vault_root, rfc=None, tipo=None):
+    """D60: (rfc, tipo) del Papel de Trabajo, o (None, None) si no se puede.
+
+    1. Parametros explicitos `rfc`/`tipo` mandan sobre todo lo demas.
+    2. Carga de la boveda (todas las carpetas bajo
+       ``<vault_root>/<RFC>/<Emitidas|Recibidas>/...``): salen de la ruta.
+    3. XMLs sueltos fuera de la boveda: de determine_file_naming_components,
+       la MISMA funcion que nombra el archivo (nombre y PT nunca discrepan).
+    `Mixed` (u otro valor) = sin PT. Nunca se adivina por mayoria."""
+    base_rfc, base_tipo = None, None
+    folders = [f for f in (getattr(result, "source_folders", None) or []) if f]
+    partes = [vault.vault_relparts(f, vault_root) for f in folders]
+    if folders and all(p is not None for p in partes):
+        rfcs = {p[0] for p in partes}
+        tipos = {p[1] for p in partes if len(p) > 1}
+        if len(rfcs) == 1 and len(tipos) == 1:
+            base_rfc = next(iter(rfcs))
+            base_tipo = {t.lower(): t for t in _TIPOS_PT}.get(
+                next(iter(tipos)).lower())
+    elif getattr(result, "all_parsed_data", None):
+        n_rfc, n_tipo, _ = determine_file_naming_components(result.all_parsed_data)
+        if n_tipo in _TIPOS_PT:
+            base_rfc, base_tipo = n_rfc, n_tipo
+
+    rfc = rfc or base_rfc
+    tipo = tipo or base_tipo
+    if not rfc or tipo not in _TIPOS_PT:
+        return None, None
+    return rfc, tipo
+
+
+def export_report(result, output_path, rfc_sujeto=None, tipo_lote=None):
     """Exporta el ProcessResult a un archivo Excel multi-hoja.
 
     Puede propagar excepciones (p. ej. PermissionError si el archivo destino
@@ -394,10 +433,23 @@ def export_report(result, output_path):
     F2.8 (D30/§17.6): el gate de Papel de Trabajo se lee AQUI (settings), no en
     el exporter - asi el exporter sigue siendo agnostico y una prueba puede
     forzar incluir_pt sin tocar settings.
+
+    F2.11 (D60/D61): el sujeto y la direccion del PT se resuelven aqui
+    (resolver_sujeto_pt); Emitidas y Recibidas tienen cada una su PT. Si no se
+    puede resolver (lote Mixed) no se escribe PT y se deja una linea de log.
     """
+    incluir_pt = settings.get_papel_trabajo_enabled()
+    if incluir_pt:
+        rfc_sujeto, tipo_lote = resolver_sujeto_pt(
+            result, settings.get_vault_root(), rfc_sujeto, tipo_lote)
+        if not rfc_sujeto:
+            logger.info("Papel de Trabajo omitido: no se pudo determinar el "
+                        "sujeto (lote mixto o sin RFC unico).")
+            incluir_pt = False
     export_to_excel(result.invoice_data, result.nomina_data,
                     result.pagos_data, output_path,
-                    incluir_pt=settings.get_papel_trabajo_enabled())
+                    incluir_pt=incluir_pt, rfc_sujeto=rfc_sujeto,
+                    tipo_lote=tipo_lote)
 
 
 def export_report_filtered(invoice_data, nomina_data, pagos_data, output_path):

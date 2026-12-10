@@ -32,7 +32,8 @@ def autosize_columns(worksheet, dataframe):
 
 
 def export_to_excel(invoice_data_list, nomina_data_list, pagos_data_list,
-                    output_file_path, incluir_pt=False):
+                    output_file_path, incluir_pt=False, rfc_sujeto=None,
+                    tipo_lote=None):
     """
     Exporta listas de diccionarios (una para facturas, otra para nóminas, otra para pagos)
     a un archivo de Excel con hojas separadas usando Pandas.
@@ -47,6 +48,10 @@ def export_to_excel(invoice_data_list, nomina_data_list, pagos_data_list,
             para que quien no pase la bandera obtenga el Excel Lite de siempre
             (regresión intacta). El gate real lo decide core.export_report
             leyendo settings; aquí solo se recibe ya resuelto.
+        rfc_sujeto, tipo_lote (F2.11, D60): sujeto del PT y "Emitidas" /
+            "Recibidas", ya resueltos por core.resolver_sujeto_pt. Sin tipo
+            (llamadores directos, pruebas) se conserva el comportamiento
+            anterior: PT-Recibidas con el sujeto inferido del lote.
 
     Nota (ROADMAP.md §6.6): esta función YA NO atrapa excepciones internamente.
     Si el archivo destino está abierto en Excel (PermissionError) o cualquier
@@ -115,10 +120,16 @@ def export_to_excel(invoice_data_list, nomina_data_list, pagos_data_list,
         # Import local a proposito: el exporter base (Lite) no debe cargar la
         # capa fiscal si no se le pide. Van al final del MISMO libro.
         if incluir_pt:
-            from cfdi_app.exporters.pt_exporter import escribir_hojas_pt_recibidas
-            creadas = escribir_hojas_pt_recibidas(
-                writer.book, invoice_data_list, pagos_data_list)
-            if creadas:
-                logger.info("Agregadas las hojas de Papel de Trabajo (Recibidas).")
+            from cfdi_app.exporters import pt_exporter
+            if tipo_lote == "Emitidas":
+                creadas = pt_exporter.escribir_hojas_pt_emitidas(
+                    writer.book, invoice_data_list, pagos_data_list, rfc_sujeto)
+                if creadas:
+                    logger.info("Agregadas las hojas de Papel de Trabajo (Emitidas).")
+            elif tipo_lote in (None, "Recibidas"):
+                creadas = pt_exporter.escribir_hojas_pt_recibidas(
+                    writer.book, invoice_data_list, pagos_data_list, rfc_sujeto)
+                if creadas:
+                    logger.info("Agregadas las hojas de Papel de Trabajo (Recibidas).")
 
     logger.info("Datos exportados exitosamente a Excel: %s", output_file_path)

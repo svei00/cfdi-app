@@ -13,12 +13,16 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from cfdi_app.reports import pt_emitidas as pte
 from cfdi_app.reports import pt_recibidas as pt
 
 # Nombres de hoja (cortos; Excel limita a 31 chars).
 HOJA_RESUMEN = "PT-Recibidas"
 HOJA_DETALLE = "PT-Recibidas Detalle"
 HOJA_FUNDAMENTOS = "Fundamentos"
+# F2.11 (D61): PT de EMITIDAS, hojas propias.
+HOJA_EMITIDAS_RESUMEN = "PT-Emitidas"
+HOJA_EMITIDAS_DETALLE = "PT-Emitidas Detalle"
 
 # Citas legales (ROADMAP §17.2, verificadas CON LEY EN MANO - regla §13.1/§17:
 # ningun articulo se cita de memoria). La regla RMF del plazo del REP se
@@ -198,6 +202,21 @@ def _autoajustar(ws, num_cols, ancho_max=48):
         ws.column_dimensions[letra].width = min(largo + 2, ancho_max)
 
 
+def _escribir_fila_total(ws, n_cols):
+    """Fila TOTAL con SUM vivo sobre todas las filas de datos escritas hasta
+    ahora. `ultima` se captura ANTES de escribir TOTAL: si no, ws.max_row ya
+    incluye la fila de totales y el SUM se referencia a si mismo (Fase 1)."""
+    ultima = ws.max_row
+    total_row = ultima + 1
+    ws.cell(row=total_row, column=1, value="TOTAL").font = Font(bold=True)
+    for col in range(2, n_cols + 1):
+        letra = get_column_letter(col)
+        celda = ws.cell(row=total_row, column=col,
+                        value=f"=SUM({letra}{_PRIMERA_FILA_DATOS}:{letra}{ultima})")
+        celda.number_format = _MONEDA
+        celda.font = Font(bold=True)
+
+
 def _escribir_resumen(ws, resumen, sin_verificar=0):
     n_pure = len(_COLS_RESUMEN)
     n_cols = n_pure + 1  # + columna de formula viva
@@ -231,17 +250,7 @@ def _escribir_resumen(ws, resumen, sin_verificar=0):
 
     # Fila de totales con SUM vivo (cuadre §17.9.1 visible en el propio Excel).
     if resumen:
-        # ultima se captura ANTES de escribir TOTAL: si no, ws.max_row ya
-        # incluye la fila de totales y el SUM se referencia a si mismo.
-        ultima = ws.max_row
-        total_row = ultima + 1
-        ws.cell(row=total_row, column=1, value="TOTAL").font = Font(bold=True)
-        for col in range(2, n_cols + 1):
-            letra = get_column_letter(col)
-            celda = ws.cell(row=total_row, column=col,
-                            value=f"=SUM({letra}{_PRIMERA_FILA_DATOS}:{letra}{ultima})")
-            celda.number_format = _MONEDA
-            celda.font = Font(bold=True)
+        _escribir_fila_total(ws, n_cols)
 
     _autoajustar(ws, n_cols)
 
@@ -307,13 +316,15 @@ def _escribir_detalle(ws, detalle, sin_verificar=0):
     _autoajustar(ws, len(_COLS_DETALLE))
 
 
-def _bloque_conciliacion(ws, primera, ultima):
+def _bloque_conciliacion(ws, primera, ultima, col_total=None, col_iva=None,
+                         col_marca=None):
     """Formulas VIVAS (§17.9.6): al marcar ✓ en 'Conciliado banco', estas
     sumas recalculan solas en Excel. SUMIF se muestra como SUMAR.SI en un
     Excel en español (el formato xlsx guarda el nombre canonico en ingles)."""
-    col_total = get_column_letter(_COL_TOTAL_MXN)
-    col_iva = get_column_letter(_COL_IVA_MXN)
-    col_marca = get_column_letter(_COL_CONCILIADO)
+    n_total = col_total or _COL_TOTAL_MXN
+    col_total = get_column_letter(n_total)
+    col_iva = get_column_letter(col_iva or _COL_IVA_MXN)
+    col_marca = get_column_letter(col_marca or _COL_CONCILIADO)
     rango_total = f"{col_total}{primera}:{col_total}{ultima}"
     rango_iva = f"{col_iva}{primera}:{col_iva}{ultima}"
     rango_marca = f"{col_marca}{primera}:{col_marca}{ultima}"
@@ -329,23 +340,23 @@ def _bloque_conciliacion(ws, primera, ultima):
     ]
     for i, (etiqueta, formula) in enumerate(etiquetas_formulas):
         r = base + i
-        ws.cell(row=r, column=_COL_TOTAL_MXN - 1, value=etiqueta).font = Font(bold=True)
-        celda = ws.cell(row=r, column=_COL_TOTAL_MXN, value=formula)
+        ws.cell(row=r, column=n_total - 1, value=etiqueta).font = Font(bold=True)
+        celda = ws.cell(row=r, column=n_total, value=formula)
         celda.number_format = _MONEDA
         celda.font = Font(bold=True)
 
 
-def _validacion_marca(ws, primera, ultima):
+def _validacion_marca(ws, primera, ultima, col_marca=None):
     """Dropdown con ✓ en la columna Conciliado banco: marcar es un clic, no
     escribir un caracter raro a mano."""
-    col_marca = get_column_letter(_COL_CONCILIADO)
+    col_marca = get_column_letter(col_marca or _COL_CONCILIADO)
     dv = DataValidation(type="list", formula1=f'"{_MARCA_CONCILIADO}"',
                         allow_blank=True)
     dv.add(f"{col_marca}{primera}:{col_marca}{ultima}")
     ws.add_data_validation(dv)
 
 
-def _escribir_fundamentos(ws):
+def _escribir_fundamentos(ws, solo_reglas=None):
     """Hoja de citas legales verificadas + disclaimer (§17.4.5). Cada regla del
     PT tiene aqui su fundamento (ley, articulo, fraccion) - obligacion del
     despacho: citar el fundamento en toda conclusion fiscal."""
@@ -362,34 +373,37 @@ def _escribir_fundamentos(ws):
         celda.alignment = Alignment(horizontal="center", vertical="center")
 
     for regla, criterio, fundamento in _FUNDAMENTOS:
+        if solo_reglas is not None and regla not in solo_reglas:
+            continue
         ws.append([regla, criterio, fundamento])
         fila = ws.max_row
         ws.cell(row=fila, column=1).font = Font(bold=True)
         ws.cell(row=fila, column=2).alignment = Alignment(wrap_text=True, vertical="top")
         ws.cell(row=fila, column=3).alignment = Alignment(wrap_text=True, vertical="top")
 
-    # F2.10 etapa 4: combustible con monedero electronico. La cita se muestra
-    # tal cual esta verificada; si no, el texto literal de pendiente.
-    ws.append([])
-    ws.append(["Combustible con monedero electrónico (F2.10 etapa 4)"])
-    ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
-    for fid, criterio, cita in pt.FUNDAMENTOS_ECC:
-        ws.append([fid, criterio,
-                   cita or "PENDIENTE DE VERIFICAR — no se cita de memoria "
-                           "(F2.10 diseño §8.1)"])
-        fila = ws.max_row
-        ws.cell(row=fila, column=1).font = Font(bold=True)
-        for col in (2, 3):
-            ws.cell(row=fila, column=col).alignment = Alignment(
-                wrap_text=True, vertical="top")
-        if cita is None:
-            ws.cell(row=fila, column=3).fill = _FILL_AMBAR
-    for nota in _NOTAS_ECC:
-        ws.append(["Nota", nota])
-        fila = ws.max_row
-        ws.cell(row=fila, column=1).font = Font(bold=True)
-        ws.cell(row=fila, column=2).alignment = Alignment(wrap_text=True, vertical="top")
-        ws.merge_cells(start_row=fila, start_column=2, end_row=fila, end_column=3)
+    if solo_reglas is None:  # el bloque del monedero es solo de Recibidas
+        # F2.10 etapa 4: combustible con monedero electronico. La cita se muestra
+        # tal cual esta verificada; si no, el texto literal de pendiente.
+        ws.append([])
+        ws.append(["Combustible con monedero electrónico (F2.10 etapa 4)"])
+        ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
+        for fid, criterio, cita in pt.FUNDAMENTOS_ECC:
+            ws.append([fid, criterio,
+                       cita or "PENDIENTE DE VERIFICAR — no se cita de memoria "
+                               "(F2.10 diseño §8.1)"])
+            fila = ws.max_row
+            ws.cell(row=fila, column=1).font = Font(bold=True)
+            for col in (2, 3):
+                ws.cell(row=fila, column=col).alignment = Alignment(
+                    wrap_text=True, vertical="top")
+            if cita is None:
+                ws.cell(row=fila, column=3).fill = _FILL_AMBAR
+        for nota in _NOTAS_ECC:
+            ws.append(["Nota", nota])
+            fila = ws.max_row
+            ws.cell(row=fila, column=1).font = Font(bold=True)
+            ws.cell(row=fila, column=2).alignment = Alignment(wrap_text=True, vertical="top")
+            ws.merge_cells(start_row=fila, start_column=2, end_row=fila, end_column=3)
 
     ws.append([])
     fila_disc = ws.max_row + 1
@@ -403,13 +417,15 @@ def _escribir_fundamentos(ws):
     ws.column_dimensions["C"].width = 90
 
 
-def escribir_hojas_pt_recibidas(workbook, invoice_data_list, pagos_data_list):
+def escribir_hojas_pt_recibidas(workbook, invoice_data_list, pagos_data_list,
+                                rfc_sujeto=None):
     """Agrega las hojas PT-Recibidas (resumen + detalle + Fundamentos) a un
     workbook openpyxl YA abierto por excel_exporter. Las notas de credito
     (tipo E) viajan dentro de invoice_data_list; los REP en pagos_data_list. Si
     no hay nada recibido, no crea hojas (no ensucia el libro con hojas vacias)."""
     parsed = list(invoice_data_list or []) + list(pagos_data_list or [])
-    rfc_sujeto = pt.determinar_rfc_sujeto(parsed)
+    if not rfc_sujeto:  # solo llamadores directos (pruebas): inferirlo del lote
+        rfc_sujeto = pt.determinar_rfc_sujeto(parsed)
 
     detalle = pt.construir_detalle(parsed, rfc_sujeto, pagos_data_list or [])
     if not detalle:
@@ -422,4 +438,104 @@ def escribir_hojas_pt_recibidas(workbook, invoice_data_list, pagos_data_list):
     _escribir_resumen(workbook.create_sheet(HOJA_RESUMEN), resumen, sin_verificar)
     _escribir_detalle(workbook.create_sheet(HOJA_DETALLE), detalle, sin_verificar)
     _escribir_fundamentos(workbook.create_sheet(HOJA_FUNDAMENTOS))
+    return True
+
+
+# --- PT-Emitidas (F2.11 Fase 3, D61) ----------------------------------------
+
+_COLS_RESUMEN_EMITIDAS = [
+    ("mes", "Mes"),
+    ("pue_cobrado", "PUE cobrado"),
+    ("ppd_facturado", "PPD facturado"),
+    ("ppd_cobrado", "PPD cobrado (REP)"),
+    ("nc_emitidas", "NC emitidas"),
+    ("ingreso_sin_iva", "Ingreso cobrado sin IVA"),
+    ("iva_trasladado_cobrado", "IVA trasladado cobrado"),
+    ("total_cobrado", "Total cobrado"),
+    ("saldo_insoluto", "Saldo insoluto por cobrar"),
+]
+
+# (clave, encabezado, moneda?)
+_COLS_DETALLE_EMITIDAS = [
+    ("mes_txt", "Mes", False),
+    ("uuid", "UUID", False),
+    ("fecha", "Fecha", False),
+    ("rfc_receptor", "RFC Receptor", False),
+    ("nombre_receptor", "Nombre Receptor", False),
+    ("metodo", "Método", False),
+    ("total_mxn", "Total MXN", True),
+    ("cobrado_mxn", "Cobrado MXN", True),
+    ("iva_cobrado_mxn", "IVA cobrado MXN", True),
+    ("saldo_mxn", "Saldo MXN", True),
+    ("estatus", "Estatus", False),
+    ("conciliado", "Conciliado banco", False),
+]
+_E_COL_COBRADO = 8
+_E_COL_IVA = 9
+_E_COL_ESTATUS = 11
+_E_COL_CONCILIADO = 12
+
+_REGLAS_FUNDAMENTOS_EMITIDAS = ("R4", "R5", "R6", "R7")
+
+
+def _escribir_resumen_emitidas(ws, resumen, sin_verificar):
+    n_cols = len(_COLS_RESUMEN_EMITIDAS)
+    _escribir_banner_sat(ws, sin_verificar, n_cols)
+    ws.append([t for _, t in _COLS_RESUMEN_EMITIDAS])
+    _estilo_encabezado(ws, n_cols)
+    for fila in resumen:
+        ws.append([fila[c] for c, _ in _COLS_RESUMEN_EMITIDAS])
+    for row in range(_PRIMERA_FILA_DATOS, ws.max_row + 1):
+        for col in range(2, n_cols + 1):
+            ws.cell(row=row, column=col).number_format = _MONEDA
+    if resumen:
+        _escribir_fila_total(ws, n_cols)
+    _autoajustar(ws, n_cols)
+
+
+def _escribir_detalle_emitidas(ws, detalle, sin_verificar):
+    n_cols = len(_COLS_DETALLE_EMITIDAS)
+    _escribir_banner_sat(ws, sin_verificar, n_cols)
+    ws.append([t for _, t, _ in _COLS_DETALLE_EMITIDAS])
+    _estilo_encabezado(ws, n_cols)
+    for reg in detalle:
+        vista = dict(reg, mes_txt=pt._mes_clave(reg["mes"]), conciliado="")
+        ws.append([vista[c] for c, _, _ in _COLS_DETALLE_EMITIDAS])
+        fila = ws.max_row
+        fill, font = _SEMAFORO[reg["nivel"]]
+        celda = ws.cell(row=fila, column=_E_COL_ESTATUS)
+        celda.fill = fill
+        celda.font = font
+        for i, (_, _, es_moneda) in enumerate(_COLS_DETALLE_EMITIDAS, start=1):
+            if es_moneda:
+                ws.cell(row=fila, column=i).number_format = _MONEDA
+    if detalle:
+        ultima = ws.max_row  # ANTES del bloque SUMIF
+        _bloque_conciliacion(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima,
+                             col_total=_E_COL_COBRADO, col_iva=_E_COL_IVA,
+                             col_marca=_E_COL_CONCILIADO)
+        _validacion_marca(ws, primera=_PRIMERA_FILA_DATOS, ultima=ultima,
+                          col_marca=_E_COL_CONCILIADO)
+    _autoajustar(ws, n_cols)
+
+
+def escribir_hojas_pt_emitidas(workbook, invoice_data_list, pagos_data_list,
+                               rfc_sujeto):
+    """Agrega PT-Emitidas (resumen + detalle + Fundamentos) al workbook. Sin
+    sujeto o sin nada emitido por el, no crea hojas. Devuelve True si escribio."""
+    if not rfc_sujeto:
+        return False
+    parsed = list(invoice_data_list or []) + list(pagos_data_list or [])
+    detalle = pte.construir_detalle(parsed, rfc_sujeto)
+    if not detalle:
+        return False
+    resumen = pte.construir_resumen_mensual(parsed, rfc_sujeto)
+    sin_verificar = pt.estatus_sin_verificar(
+        pte.registros_a_verificar(parsed, rfc_sujeto))
+    _escribir_resumen_emitidas(workbook.create_sheet(HOJA_EMITIDAS_RESUMEN),
+                               resumen, sin_verificar)
+    _escribir_detalle_emitidas(workbook.create_sheet(HOJA_EMITIDAS_DETALLE),
+                               detalle, sin_verificar)
+    _escribir_fundamentos(workbook.create_sheet(HOJA_FUNDAMENTOS),
+                          solo_reglas=_REGLAS_FUNDAMENTOS_EMITIDAS)
     return True

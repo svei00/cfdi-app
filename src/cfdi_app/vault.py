@@ -311,6 +311,21 @@ def resolve_vault_candidate(path):
     return path, False
 
 
+def vault_relparts(folder, vault_root):
+    """Partes de `folder` relativas a `vault_root` (``[RFC, Emitidas|Recibidas,
+    YYYY, MM]`` o prefijo de eso). None si la carpeta NO esta bajo la boveda
+    (o es la raiz misma). Pura: no toca el disco. Compartida por
+    `describe_load` y por `core.resolver_sujeto_pt` (un solo parseo de ruta)."""
+    try:
+        rel = os.path.relpath(folder, vault_root) if vault_root else ".."
+    except ValueError:  # otra unidad en Windows
+        rel = ".."
+    partes = [p for p in rel.replace("\\", "/").split("/") if p and p != "."]
+    if not partes or partes[0] == "..":
+        return None
+    return partes
+
+
 def describe_load(folders, vault_root):
     """Etiqueta legible de una carga + si es de la boveda. Devuelve
     (etiqueta, en_boveda).
@@ -325,12 +340,8 @@ def describe_load(folders, vault_root):
 
     rfcs, tipos, periodos = [], [], []
     for folder in folders:
-        try:
-            rel = os.path.relpath(folder, vault_root) if vault_root else ".."
-        except ValueError:  # otra unidad en Windows
-            rel = ".."
-        partes = [p for p in rel.replace("\\", "/").split("/") if p and p != "."]
-        if not partes or partes[0] == "..":
+        partes = vault_relparts(folder, vault_root)
+        if partes is None:
             etiqueta = folders[0] if len(folders) == 1 else f"{len(folders)} carpetas"
             return etiqueta, False
         for lista, valor in zip((rfcs, tipos), partes[:2]):
