@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from xml.sax.saxutils import escape
 
+from cfdi_app import settings
+
 logger = logging.getLogger(__name__)
 
 SERVICE_URL = "https://consultaqr.facturaelectronica.sat.gob.mx/ConsultaCFDIService.svc"
@@ -152,20 +154,55 @@ class StatusCache:
                          result.get("estatus_cancelacion", ""), now.isoformat()))
 
 
-def apply_cached_status(records, cache, now=None):
+def fecha_consulta_legible(iso):
+    """'2026-11-17T10:30:45.123' -> '2026-11-17 10:30' ('' si no hay)."""
+    if not iso:
+        return ""
+    try:
+        return datetime.fromisoformat(str(iso)).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
+
+
+def _manual(manual):
+    """Lista manual de cancelados: la que se pase (pruebas) o la de settings."""
+    return settings.get_cancelados_manual() if manual is None else manual
+
+
+def _escribir_estado(record, resultado, manual):
+    """Pasa un resultado (del SAT, del cache o de la lista manual) al record.
+    `Fecha Cancelacion` solo sale de la lista manual cuando el usuario la
+    capturo: el servicio del SAT no la devuelve y NUNCA se inventa."""
+    record["Estado SAT"] = resultado["estado"]
+    record["Fecha Consulta SAT"] = fecha_consulta_legible(resultado.get("checked_at"))
+    ident = _identity(record)
+    fecha = manual.get(str(ident[0]).strip().upper(), "") if ident else ""
+    if resultado["estado"] == CANCELADO and fecha:
+        record["Fecha Cancelacion"] = fecha
+
+
+def apply_cached_status(records, cache, now=None, manual=None):
     """Llena `Estado SAT` SOLO con lo que ya esta en el cache, SIN red: al
     recargar un lote (otra descarga de XML, otro reporte) los Cancelados ya
     detectados vuelven a aparecer solos. Un Vigente viejo NO se muestra (podria
     haberse cancelado despues): queda en blanco hasta volver a verificar.
+    Tambien copia la fecha de la consulta a `Fecha Consulta SAT`.
+
+    Lista manual de cancelados (settings, `cancelados_manual`): un UUID de la
+    lista sin respuesta del SAT en cache sale Cancelado, sin consulta. Si el
+    SAT ya respondio (cache), el SAT gana.
     Devuelve el numero de cancelados encontrados."""
+    manual = _manual(manual)
     cancelados = 0
     for record in records:
         ident = _identity(record)
         if not (ident and ident[0]):
             continue
         guardado = cache.get(str(ident[0]).strip(), now=now)
+        if not guardado and str(ident[0]).strip().upper() in manual:
+            guardado = {"estado": CANCELADO, "checked_at": ""}
         if guardado:
-            record["Estado SAT"] = guardado["estado"]
+            _escribir_estado(record, guardado, manual)
             if guardado["estado"] == CANCELADO:
                 cancelados += 1
     return cancelados
@@ -197,13 +234,18 @@ def collect_targets(records):
 
 
 def verify_records(records, cache, transport=http_transport, on_progress=None,
-                   max_workers=6, force=False):
+                   max_workers=6, force=False, manual=None):
     """Consulta (o toma del cache) el estatus de cada UUID distinto de
     `records`, escribe el resultado en record["Estado SAT"] y devuelve el
     resumen {"vigente": n, "cancelado": n, "no_encontrado": n, "error": n,
     "consultados": n, "de_cache": n, "problemas": [(uuid, estado), ...]}.
 
-    `force=True` ignora el cache (re-verificar todo)."""
+    `force=True` ignora el cache (re-verificar todo).
+
+    Lista manual de cancelados: un UUID de la lista sin respuesta valida del
+    SAT/cache sale Cancelado SIN consulta (con force=True si se consulta, y solo
+    si el SAT no responde cae a la lista). Si el SAT responde, el SAT gana."""
+    manual = _manual(manual)
     records = list(records)
     targets = collect_targets(records)
     resultados = {}
@@ -212,6 +254,9 @@ def verify_records(records, cache, transport=http_transport, on_progress=None,
         guardado = None if force else cache.get(key)
         if guardado:
             resultados[key] = guardado
+        elif key in manual and not force:
+            resultados[key] = {"estado": CANCELADO, "es_cancelable": "",
+                               "estatus_cancelacion": "", "manual": True}
         else:
             pendientes.append((key, ident))
     de_cache = len(resultados)
@@ -223,13 +268,20 @@ def verify_records(records, cache, transport=http_transport, on_progress=None,
 
     def consultar(item):
         key, (uuid, emisor, receptor, monto) = item
-        return key, query_status(uuid, emisor, receptor, monto, transport=transport)
+        resultado = query_status(uuid, emisor, receptor, monto, transport=transport)
+        if resultado["estado"] != ERROR:
+            resultado["checked_at"] = datetime.now().isoformat()
+        return key, resultado
 
     if pendientes:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             for key, resultado in pool.map(consultar, pendientes):
+                if resultado["estado"] == ERROR and key in manual:
+                    resultado = {"estado": CANCELADO, "es_cancelable": "",
+                                 "estatus_cancelacion": "", "manual": True}
                 resultados[key] = resultado
-                cache.put(key, resultado)      # un solo hilo escribe
+                if not resultado.get("manual"):   # lo manual NO es respuesta del SAT
+                    cache.put(key, resultado)  # un solo hilo escribe (ERROR no se guarda)
                 hechos += 1
                 if on_progress:
                     on_progress(hechos, total)
@@ -237,7 +289,8 @@ def verify_records(records, cache, transport=http_transport, on_progress=None,
     for record in records:
         ident = _identity(record)
         if ident and ident[0]:
-            record["Estado SAT"] = resultados[str(ident[0]).strip().upper()]["estado"]
+            _escribir_estado(record, resultados[str(ident[0]).strip().upper()],
+                             manual)
 
     resumen = {"vigente": 0, "cancelado": 0, "no_encontrado": 0, "error": 0,
                "consultados": len(pendientes), "de_cache": de_cache, "problemas": []}

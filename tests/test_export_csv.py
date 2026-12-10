@@ -65,6 +65,13 @@ class _ExportCsvTestCase(unittest.TestCase):
         paths.LAST_USED_DIR_FILE = os.path.join(paths.REPORTS_DIR, "last.txt")
         paths.ASSETS_DIR = os.path.join(self._tmp.name, "assets_vacios")
 
+        # Handoff estatus SAT: la pregunta "verificar o exportar con Desconocido"
+        # es un dialogo modal y verificar usaria la red; en pruebas se elige
+        # siempre exportar con Desconocido, sin ventana ni red.
+        self._ask = patch.object(MainWindow, "_preguntar_estatus_sat_csv",
+                                 return_value="desconocido")
+        self.mock_ask = self._ask.start()
+
         self.window = MainWindow()
         self.result = core.process_path(FIXTURE_DIR)
         self.window._last_result = self.result
@@ -72,6 +79,7 @@ class _ExportCsvTestCase(unittest.TestCase):
         self.window._apply_state(AppState.DONE)
 
     def tearDown(self):
+        self._ask.stop()
         self.window.deleteLater()
         for key, value in self._orig.items():
             setattr(paths, key, value)

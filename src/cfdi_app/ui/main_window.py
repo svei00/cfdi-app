@@ -844,6 +844,29 @@ class MainWindow(QMainWindow):
         self.open_folder_btn.setEnabled(True)
 
     # --- Exportacion CSV de la pestaña activa (F2.9, D43/§18) ----------------
+    def _preguntar_estatus_sat_csv(self, sin_estatus):
+        """Pregunta (solo desde un clic del usuario) que hacer con las filas
+        sin estatus SAT. Devuelve 'verificar', 'desconocido' o 'cancelar'.
+        Metodo aparte para que las pruebas lo reemplacen sin abrir ventanas."""
+        caja = QMessageBox(self)
+        caja.setWindowTitle(APP_TITLE)
+        caja.setIcon(QMessageBox.Question)
+        caja.setText(
+            f"{sin_estatus} CFDI de esta pestaña no tienen estatus SAT "
+            f"verificado.\n\nPuedes verificarlo ahora (necesita internet) o "
+            f"exportar el CSV con el estatus «Desconocido».")
+        boton_verificar = caja.addButton(
+            "Verificar estatus SAT ahora", QMessageBox.AcceptRole)
+        boton_exportar = caja.addButton(
+            "Exportar con Desconocido", QMessageBox.ActionRole)
+        caja.addButton("Cancelar", QMessageBox.RejectRole)
+        caja.exec()
+        if caja.clickedButton() is boton_verificar:
+            return "verificar"
+        if caja.clickedButton() is boton_exportar:
+            return "desconocido"
+        return "cancelar"
+
     @Slot()
     def on_export_csv_clicked(self):
         """Exporta la pestaña ACTIVA del visor a CSV, respetando su filtro
@@ -856,6 +879,26 @@ class MainWindow(QMainWindow):
             return
 
         export_data = self.results_view.active_tab_export_data()
+
+        # Handoff estatus SAT (punto 5): si hay filas sin estatus, se ofrece
+        # verificarlo ahora o exportar con "Desconocido". La pregunta nace del
+        # clic del usuario (no de un hilo) y NUNCA bloquea la exportacion:
+        # sin red siempre se puede elegir exportar con Desconocido.
+        sin_estatus = sum(
+            1 for r in export_data["rows"]
+            if not str(r.get("Estado SAT") or "").strip())
+        if sin_estatus and not self._status_busy:
+            eleccion = self._preguntar_estatus_sat_csv(sin_estatus)
+            if eleccion == "cancelar":
+                self.append_log("Exportacion a CSV cancelada por el usuario.")
+                return
+            if eleccion == "verificar":
+                self.append_log(
+                    "Verifica el estatus SAT y vuelve a exportar el CSV cuando "
+                    "termine la consulta.")
+                self.on_verify_sat_clicked()
+                return
+
         default_name = core.build_csv_filename(
             self._last_result.all_parsed_data,
             export_data["title"], export_data["query"])

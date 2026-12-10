@@ -629,10 +629,20 @@ def build_csv_export(tab_key, rows, all_columns, full_batch_invoice_data):
         columns = (list(cur.CSV_PAGOS_COLUMNS) if not all_columns else
                   _dedup_extend(full_columns_for_tab(tab_key, rows),
                                cur.EXTRA_PAGOS_COLUMNS))
-    else:  # nomina_data - sin campos derivados en esta ronda
-        enriched_rows = rows
+    else:  # nomina_data
+        enriched_rows = [cur.enrich_nomina_row(r) for r in rows]
         columns = (list(cur.CSV_NOMINA_COLUMNS) if not all_columns else
-                  full_columns_for_tab(tab_key, rows))
+                  _dedup_extend(full_columns_for_tab(tab_key, rows),
+                               cur.EXTRA_NOMINA_COLUMNS))
+
+    # FechaCancelacion solo si hay una fuente real (captura manual): el SAT no
+    # la devuelve y nunca se inventa. Sin ningun valor, la columna no sale.
+    if not any(r.get("FechaCancelacion") for r in enriched_rows):
+        columns = [c for c in columns if c != "FechaCancelacion"]
+
+    # Base ISN por mes de FechaPago (D64): solo en la nomina, en ambos modos.
+    isn_lines = (cur.build_isn_preamble_lines(enriched_rows)
+                 if tab_key == "nomina_data" else [])
 
     # Curar PRIMERO (fechas ISO, dinero a 2 decimales, UUID mayusculas,
     # codigo+etiqueta) y RECIEN DESPUES decidir que es constante: la
@@ -644,11 +654,12 @@ def build_csv_export(tab_key, rows, all_columns, full_batch_invoice_data):
     if all_columns:
         # "Todas las columnas" = ver TODO; el hoisting es una forma de
         # recorte y solo aplica al set curado por default (D46).
-        return [], columns, curated_rows
+        return isn_lines, columns, curated_rows
 
     constantes, columnas_restantes, filas_finales = cur.hoist_constant_columns(
         curated_rows, columns)
-    preamble = cur.build_preamble_lines(constantes)
+    preamble = (cur.build_preamble_lines(constantes)
+                + cur.build_sat_preamble_lines(curated_rows) + isn_lines)
     return preamble, columnas_restantes, filas_finales
 
 

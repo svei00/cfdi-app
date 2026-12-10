@@ -368,6 +368,10 @@ PAGOS_COLUMN_ORDER = [
 # el XML. NO van al Excel ni son columna del visor todavia - excel_exporter.py
 # los excluye explicitamente (igual que ya excluye "CFDI_Type").
 INTERNAL_ONLY_FIELDS = [
+    # Handoff estatus SAT: solo para las columnas del CSV (EstatusSAT,
+    # FechaConsultaSAT, FechaCancelacion); el Excel no las muestra.
+    "Fecha Consulta SAT",
+    "Fecha Cancelacion",
     "ConceptosDetalle",
     "PercepcionesDetalle",
     "DeduccionesDetalle",

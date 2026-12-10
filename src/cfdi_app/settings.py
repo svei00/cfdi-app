@@ -27,6 +27,10 @@ _DEFAULTS = {
     # sustituye esta bandera sin mover la logica del reporte. Cero validacion
     # de licencias antes de F9. True = edicion Pro (con hojas PT); False = Lite.
     "papel_trabajo": True,
+    # F2.11 (D65/handoff estatus SAT): UUID que el usuario sabe CANCELADOS aunque
+    # el SAT no responda. Lista de UUID, o dict {uuid: fecha_cancelacion}. Se
+    # siembra con el CFDI de nomina cancelado del caso real de octubre 2026.
+    "cancelados_manual": ["1738BBA3-CCCF-402D-AC23-DC6F02A3615F"],
 }
 
 
@@ -149,6 +153,24 @@ def set_vault_root(vault_root):
     data = load()
     data["vault_root"] = vault_root
     save(data)
+
+
+def get_cancelados_manual():
+    """{UUID en MAYUSCULAS -> fecha de cancelacion ('' si no se capturo)}.
+    Acepta una lista de UUID o un dict {uuid: fecha}; lo que no tenga esa forma
+    (settings.json editado a mano) se ignora. Devuelve una copia."""
+    raw = load().get("cancelados_manual")
+    if isinstance(raw, dict):
+        pares = raw.items()
+    elif isinstance(raw, (list, tuple)):
+        pares = [(u, "") for u in raw]
+    else:
+        return {}
+    salida = {}
+    for uuid, fecha in pares:
+        if isinstance(uuid, str) and uuid.strip():
+            salida[uuid.strip().upper()] = str(fecha or "").strip()
+    return salida
 
 
 def get_papel_trabajo_enabled():

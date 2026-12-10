@@ -13,6 +13,7 @@ csv, sin disco. El parser NO se toca - todo esto son transformaciones sobre
 los dicts YA parseados, en la capa CSV unicamente. El Excel/visor no cambian.
 """
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 
 from cfdi_app.constants import TIPO_COMPROBANTE_MAP, normalize_tasa
 
@@ -93,10 +94,37 @@ def tipo_con_codigo(label):
     return f"{codigo} - {label}"
 
 
+# --- Estatus SAT en el CSV (handoff estatus SAT) -----------------------------
+# 'Estado SAT' del record (Vigente / Cancelado / No Encontrado / Error / vacio)
+# -> 'EstatusSAT' del CSV. Mapeo 1 a 1, idempotente.
+_ESTATUS_SAT_CSV = {"vigente": "Vigente", "cancelado": "Cancelado",
+                    "no encontrado": "No encontrado"}
+ESTATUS_CANCELADO = "Cancelado"
+ESTATUS_DESCONOCIDO = "Desconocido"
+SAT_CSV_COLUMNS = ["EstatusSAT", "FechaConsultaSAT", "FechaCancelacion"]
+# Estas columnas NUNCA suben al encabezado unico: cada fila muestra su estatus.
+NEVER_HOIST = frozenset(SAT_CSV_COLUMNS)
+
+
+def estatus_sat_csv(estado):
+    """Error o vacio -> 'Desconocido' (nadie consulto o no hubo red)."""
+    return _ESTATUS_SAT_CSV.get(str(estado or "").strip().lower(),
+                                ESTATUS_DESCONOCIDO)
+
+
+def _con_estatus_sat(row, enriched):
+    enriched["EstatusSAT"] = estatus_sat_csv(row.get("Estado SAT"))
+    enriched["FechaConsultaSAT"] = row.get("Fecha Consulta SAT") or ""
+    enriched["FechaCancelacion"] = row.get("Fecha Cancelacion") or ""
+    return enriched
+
+
 def curate_value(field, value):
     """Aplica la transformacion correcta segun el NOMBRE del campo - fechas,
     dinero, UUID, tipo. Un campo que no calza con ninguna regla se devuelve
     intacto (curar NO es inventar)."""
+    if field == "EstatusSAT":
+        return estatus_sat_csv(value)
     if field in TIPO_FIELDS:
         return tipo_con_codigo(value)
     if field in UUID_FIELDS:
@@ -215,7 +243,7 @@ def hoist_constant_columns(rows, columns, min_rows=2):
     restantes = []
     for col in columns:
         valores = {row.get(col) for row in rows}
-        if len(valores) == 1:
+        if len(valores) == 1 and col not in NEVER_HOIST:
             constantes[col] = next(iter(valores))
         else:
             restantes.append(col)
@@ -245,7 +273,7 @@ def enrich_invoice_row(row, uuid_index):
     enriched["Serie Relacionada"] = serie_rel
     enriched["Folio Relacionada"] = folio_rel
     enriched["Fecha Relacionada"] = fecha_rel
-    return enriched
+    return _con_estatus_sat(row, enriched)
 
 
 def enrich_pagos_row(row, uuid_index):
@@ -257,7 +285,13 @@ def enrich_pagos_row(row, uuid_index):
     _serie, _folio, fecha_rel = related_document_fields(
         row.get("IdDocumento Relacionado"), uuid_index)
     enriched["Fecha Relacionada"] = fecha_rel
-    return enriched
+    return _con_estatus_sat(row, enriched)
+
+
+def enrich_nomina_row(row):
+    """Copia de `row` con las columnas de estatus SAT (la nomina no tenia
+    campos derivados)."""
+    return _con_estatus_sat(row, dict(row))
 
 
 # --- Columnas curadas por pestaña (D46-D48) --------------------------------
@@ -275,6 +309,9 @@ CSV_INVOICE_COLUMNS = [
     "Moneda", "Tipo De Cambio", "FormaDePago", "Metodo de Pago",
     "Conceptos", "UUID", "UUID Relacion",
     "Serie Relacionada", "Folio Relacionada", "Fecha Relacionada",
+    # F2.11 (D62): faltaba el IVA de la tasa 8% (solo salia el 16%).
+    "IVA 8%",
+    "EstatusSAT", "FechaConsultaSAT", "FechaCancelacion",
 ]
 
 CSV_NOMINA_COLUMNS = [
@@ -283,6 +320,7 @@ CSV_NOMINA_COLUMNS = [
     "CURP", "NSS", "SubTotal", "Total Sueldos", "Total Otros Pagos",
     "Total Deducciones", "Total", "Periodicidad Pago",
     "Registro Patronal", "Conceptos", "UUID",
+    "EstatusSAT", "FechaConsultaSAT", "FechaCancelacion",
 ]
 
 CSV_PAGOS_COLUMNS = [
@@ -294,6 +332,7 @@ CSV_PAGOS_COLUMNS = [
     "Serie Relacionada", "Folio Relacionado", "Fecha Relacionada",
     "NumParcialidad", "ImpSaldoAnt", "ImpPagado", "ImpSaldoInsoluto",
     "NumOperacion", "UUID CFDI",
+    "EstatusSAT", "FechaConsultaSAT", "FechaCancelacion",
 ]
 
 CSV_COLUMNS_BY_TAB = {
@@ -307,6 +346,64 @@ CSV_COLUMNS_BY_TAB = {
 # incluyen (core.py las anexa via dedup a la lista completa del Excel).
 EXTRA_INVOICE_COLUMNS = (
     ["Serie", "Folio", "Fecha Timbrado"] + IVA_BASE_COLUMNS +
-    ["Serie Relacionada", "Folio Relacionada", "Fecha Relacionada"]
+    ["Serie Relacionada", "Folio Relacionada", "Fecha Relacionada"] +
+    SAT_CSV_COLUMNS
 )
-EXTRA_PAGOS_COLUMNS = ["Fecha Relacionada"]
+EXTRA_PAGOS_COLUMNS = ["Fecha Relacionada"] + SAT_CSV_COLUMNS
+EXTRA_NOMINA_COLUMNS = list(SAT_CSV_COLUMNS)
+
+
+# --- Lineas de encabezado con hechos del reporte ---------------------------
+
+def build_sat_preamble_lines(rows):
+    """'# Estatus SAT consultado: SI/NO' (siempre) y '# Cancelados: N' (solo
+    si N > 0). `rows` ya traen EstatusSAT. 'Consultado' = al menos una fila
+    con respuesta real del SAT (no 'Desconocido'): distingue 'nadie consulto'
+    de 'todo vigente'."""
+    estatus = [r.get("EstatusSAT") for r in rows]
+    cancelados = sum(1 for e in estatus if e == ESTATUS_CANCELADO)
+    # Un Cancelado de la lista MANUAL (sin FechaConsultaSAT) no prueba que
+    # alguien haya consultado al SAT.
+    consultado = any(
+        r.get("EstatusSAT") in ("Vigente", "No encontrado")
+        or (r.get("EstatusSAT") == ESTATUS_CANCELADO and r.get("FechaConsultaSAT"))
+        for r in rows)
+    lineas = []
+    if cancelados:
+        lineas.append(f"# Cancelados: {cancelados}")
+    lineas.append(f"# Estatus SAT consultado: {'SI' if consultado else 'NO'}")
+    return lineas
+
+
+TASA_ISN = Decimal("0.03")  # ISN Jalisco 3% (LHEJ); se redondea a pesos
+
+
+def build_isn_preamble_lines(nomina_rows):
+    """Base del ISN por mes de FechaPago (D64): '# Base ISN YYYY-MM: x.xx' y
+    '# ISN 3% YYYY-MM: n'. El ISN grava la nomina PAGADA en el mes (campo
+    'Fecha Pago' del CFDI), no la fecha de emision ni la carpeta. Se
+    deduplica por UUID (un mismo XML puede estar en dos carpetas) y se excluyen
+    los cancelados. Base = suma de 'Total Sueldos'."""
+    vistos = set()
+    bases = {}
+    for r in nomina_rows or []:
+        uuid = str(r.get("UUID") or "").strip().upper()
+        if uuid:
+            if uuid in vistos:
+                continue
+            vistos.add(uuid)
+        if estatus_sat_csv(r.get("Estado SAT")) == ESTATUS_CANCELADO:
+            continue
+        fecha = reformat_date(r.get("Fecha Pago"))
+        mes = str(fecha or "")[:7]
+        if len(mes) != 7 or mes[4] != "-":
+            continue
+        bases[mes] = bases.get(mes, Decimal("0")) + Decimal(
+            str(_a_float(r.get("Total Sueldos"))))
+    lineas = []
+    for mes in sorted(bases):
+        base = bases[mes].quantize(Decimal("0.01"), ROUND_HALF_UP)
+        isn = (base * TASA_ISN).quantize(Decimal("1"), ROUND_HALF_UP)
+        lineas.append(f"# Base ISN {mes}: {base}")
+        lineas.append(f"# ISN 3% {mes}: {isn}")
+    return lineas
