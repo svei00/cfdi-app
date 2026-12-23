@@ -11,6 +11,7 @@ dependencies = [
     "pandas>=2.0",
     "openpyxl>=3.1",
     "PySide6>=6.8",
+    "cryptography>=43",
 ]
 
 [tool.setuptools.packages.find]

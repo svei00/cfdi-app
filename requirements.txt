@@ -12,3 +12,6 @@ openpyxl>=3.1
 
 # GUI. PySide6 = LGPL -> libre para uso comercial/cerrado (ver ROADMAP.md D1).
 PySide6>=6.8
+
+# e.firma: firmar las peticiones de descarga masiva del SAT (F6). Apache-2.0/BSD.
+cryptography>=43

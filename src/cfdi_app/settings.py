@@ -72,9 +72,12 @@ def load():
 
 def save(data):
     paths.create_initial_directories()
+    destino = _settings_path()
     try:
-        with open(_settings_path(), "w", encoding="utf-8") as f:
+        # Primero a un temporal: un corte a media escritura no borra lo anterior.
+        with open(destino + ".tmp", "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(destino + ".tmp", destino)
     except OSError:
         pass
 
@@ -198,4 +201,77 @@ def get_papel_trabajo_enabled():
 def set_papel_trabajo_enabled(enabled):
     data = load()
     data["papel_trabajo"] = bool(enabled)
+    save(data)
+
+
+def get_efirmas():
+    """{RFC: {"cer": ruta, "key": ruta}} de las e.firmas usadas (F6). SOLO
+    rutas: la contrasena jamas se guarda (ROADMAP §2.2)."""
+    raw = load().get("efirmas")
+    if not isinstance(raw, dict):
+        return {}
+    return {rfc: {"cer": str(v.get("cer") or ""), "key": str(v.get("key") or "")}
+            for rfc, v in raw.items() if isinstance(v, dict)}
+
+
+def quitar_efirma(rfc):
+    data = load()
+    data["efirmas"] = {k: v for k, v in get_efirmas().items() if k != rfc}
+    save(data)
+
+
+_AVISOS = {
+    "meses": [5, 3, 2, 1], "dias": [15],        # anticipacion (D80)
+    "notificacion": False, "hora": "10:00",
+    "destinatario": "",                         # vacio = sin correo para mi
+    "cuenta": "", "servidor": "smtp.gmail.com", "puerto": 587,
+    "firma": "",                                # de los correos a clientes
+}
+
+
+def get_avisos():
+    """Ajustes de los avisos de e.firma. Lo mal escrito a mano vuelve al valor
+    de fabrica. La contraseña del correo NO vive aqui."""
+    guardado = load().get("avisos")
+    guardado = guardado if isinstance(guardado, dict) else {}
+    cfg = {k: guardado[k] if isinstance(guardado.get(k), type(v)) else v
+           for k, v in _AVISOS.items()}
+    for clave, maximo in (("meses", 48), ("dias", 1500)):
+        cfg[clave] = sorted({n for n in cfg[clave]
+                             if type(n) is int and 0 < n <= maximo}, reverse=True)
+    return cfg
+
+
+def set_avisos(cfg):
+    data = load()
+    data["avisos"] = {k: cfg[k] for k in _AVISOS if k in cfg}
+    save(data)
+
+
+def get_descarga_total_enabled():
+    """Unico punto de decision de «Todo de golpe» (futura funcion de pago).
+    Default True."""
+    return bool(load().get("descarga_total", True))
+
+
+def get_recordar_efirma():
+    """Opcion del programador: permite guardar (cifrada) la contrasena de la
+    e.firma. Solo se enciende a mano: «recordar_efirma»: true en settings.json."""
+    return load().get("recordar_efirma") is True
+
+
+def get_descarga_anterior():
+    """¿Usar la pantalla de descarga anterior? (hasta que se apruebe la nueva)."""
+    return load().get("descarga_anterior") is True
+
+
+def set_descarga_anterior(valor):
+    data = load()
+    data["descarga_anterior"] = bool(valor)
+    save(data)
+
+
+def set_efirma(rfc, ruta_cer, ruta_key):
+    data = load()
+    data["efirmas"] = {**get_efirmas(), rfc: {"cer": ruta_cer, "key": ruta_key}}
     save(data)
