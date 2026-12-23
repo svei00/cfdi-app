@@ -37,6 +37,12 @@ python -m cfdi_app      REM con consola, para depurar
 Flujo: seleccionar carpeta → Procesar → (al terminar) Guardar Excel… → Abrir
 archivo. Se puede reprocesar cuantas veces se quiera sin reiniciar la app.
 
+### Avisos de vencimiento de la e.firma
+
+Se configuran en **Clientes → Avisos…**: franja en la app, notificación de
+Windows, correo con tu propia cuenta y calendario `.ics`. Cómo se activan:
+[`docs/avisos-efirma.md`](docs/avisos-efirma.md).
+
 ### Línea de comandos (sin diálogos)
 
 ```
@@ -63,13 +69,15 @@ cfdi-app/
 │   │   ├── xml_parser_33.py
 │   │   ├── xml_parser_40.py
 │   │   └── pagos_parser_20.py
+│   ├── sat_descarga/       # descarga masiva del SAT; única capa que usa la e.firma
+│   ├── clientes/           # catálogo de RFC y contraseñas cifradas
 │   ├── exporters/
 │   │   └── excel_exporter.py
 │   └── ui/
 │       ├── state.py        # máquina de estados (sin dependencia de Qt)
 │       ├── worker.py        # QThread worker
 │       └── main_window.py   # ventana principal PySide6
-└── tests/                  # python -m unittest discover -s tests
+└── tests/                  # python -m pytest
 ```
 
 **Regla de aislamiento por versión** (no se toca): cada versión de CFDI vive
@@ -94,8 +102,11 @@ app competidora MiAdminXML — ver ROADMAP.md decisión D4.)
 ## Pruebas
 
 ```
-python -m unittest discover -s tests
+python -m pytest
 ```
+
+Siempre con pytest: `unittest` se salta `tests/conftest.py`, que es lo que
+impide que las pruebas toquen tus datos reales o consulten al SAT.
 
 ## Licencia
 

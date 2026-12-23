@@ -135,7 +135,7 @@ app (negra porque la GUI no imprime nada), y el .bat espera a que termine.
 | F3 | Directorio de trabajo + auto-organización | Settings persistentes (EXTIENDE el `settings.json` sembrado en F2.5, no crea otro mecanismo), checkbox "usar siempre la misma ruta de guardado" (D14), **selector de columnas visibles del visor** (checkboxes, persistido — D18), **selector de columnas OPCIONALES del Excel exportado** (misma pantalla de Settings, persistido — D42; primer caso: Serie/Folio separados, default OFF, se insertan JUNTO a "Factura"), selector de working dir, archivado `BovedaCFDI\{RFC}\{Emitidas|Recibidas}\{YYYY}\{MM}` (año/mes = fecha de timbrado) | F2.5 | Pendiente |
 | F4 | Bóveda SQLite | Parseo único, metadatos en DB, dedup por UUID, búsqueda. **Diseño técnico COMPLETO en §14** (2026-07-04): esquema híbrido relacional+JSON elástico (D24), tablas cfdi/conceptos/nomina/pagos/pagos_doctos, política de migraciones aditivas, campo nuevo = cero migración | F2 (diseño ✅; construcción pendiente) | Pendiente |
 | F5 | Reportes y filtros | Tablas Qt Model/View + **búsqueda de texto FTS5** (nativa de SQLite) sobre descripciones de conceptos + **filtro por periodo formalizado (D21)**: día, mes, año Y rango personalizado (campos "desde–hasta"), SIEMPRE consultando la bóveda SQLite — **JAMÁS recorriendo carpetas**. **Jerarquía dura de alcance (D21): 1º RFC, 2º Emitidas/Recibidas — todo filtro opera dentro de un RFC y una dirección ya elegidos; NUNCA se mezclan RFCs ni direcciones en un mismo resultado** | F4 | Pendiente |
-| F6 | SAT — descarga | CIEC primero, FIEL después; capa aislada e.firma | F2 (guarda en F4) | Pendiente |
+| F6 | SAT — descarga | Descarga masiva por el Web Service oficial con e.firma (sin CIEC, D66), archivada en la bóveda por mes de emisión. Pantalla Clientes y descarga por año, mes, días o todo. Diseño en `docs/design-f6-descarga-masiva-sat.md` (D66–D74) | B3 ✅ (bóveda en carpetas) | 🔨 **CONSTRUIDA** 2026-12-22 — suite verde (688 pruebas), falta la primera descarga real del dueño y que apruebe la pantalla nueva |
 | F7 | Validación de estatus | Vigente/cancelado/no encontrado + caché. **Pendiente atado (2026-07-25, feedback real F2.9):** cuando esto exista, agregar columna "Estatus SAT" (Vigente/Cancelado + fecha de cancelación) a la exportación CSV de F2.9 — hoy se omite a propósito en vez de inventar un dato que no existe (sin conectividad SAT, no hay estatus que mostrar) | F6+F4 | Pendiente |
 | F8 | Cancelación | Motivo, folio sustituto, acuse, confirmaciones + bitácora | F6, F7 | Pendiente |
 | F9 | Empaque, ediciones y licencias | PyInstaller --windowed + instalador + **ediciones Lite/Pro/Top con matriz de features y licencia** (ver §5.2). Disparador: primer usuario externo | F2+ | Sin prisa (solo el dueño usa la app hoy) |
@@ -481,6 +481,23 @@ el botón "Guardar Excel…" lo use después; poner refs a None en el slot de
 >
 > **D59–D65** (F2.11, correcciones de noviembre 2026) están definidas en
 > `docs/design-f2.11-correcciones-nov2026.md`.
+>
+> **D66–D70** (F6, descarga masiva del SAT) están definidas en
+> `docs/design-f6-descarga-masiva-sat.md`. D67 corrige a D21/F3: la bóveda se
+> archiva por fecha de EMISIÓN.
+>
+> **D75** (2026-12-22, declaración anual de sueldos y salarios): no es un libro
+> aparte sino hojas `Anual*` dentro del reporte de siempre, solo al marcar la
+> casilla en Reportes (cliente + ejercicio, sobre la bóveda completa; sin lista
+> de XML a elegir, porque la anual necesita el año entero). Lo que no viene en
+> los CFDI se captura en el propio Excel y se conserva al regenerar
+> (`reports/anual_entradas.py`). Cifras y fundamentos salen de `leyes-mx` si está
+> (`reports/anual_fuentes.py`); si no, de la copia `reports/anual_snapshot.py`
+> (se regenera con `scripts/generar_snapshot_anual.py`). Pendiente: cálculo
+> propio de pagos por separación (LISR 95), que hoy solo se avisa.
+>
+> **D80–D85** (2026-12-22, avisos de vencimiento de la e.firma) están definidas
+> en `docs/avisos-efirma.md`.
 
 ## 8. Instrucciones para modelos constructores (de cualquier fase)
 
