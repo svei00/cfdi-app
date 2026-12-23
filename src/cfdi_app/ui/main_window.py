@@ -27,6 +27,7 @@
 # AQUI, no en las paginas: cambiar de pagina nunca cancela un proceso en curso.
 import logging
 import os
+from datetime import date
 
 from PySide6.QtCore import QThread, QTimer, Slot
 from PySide6.QtGui import QKeySequence
@@ -35,9 +36,16 @@ from PySide6.QtWidgets import (
 )
 
 from cfdi_app import core, paths, settings, vault
+from cfdi_app.avisos import reglas, servicio as avisos
+from cfdi_app.clientes import datos
 from cfdi_app.exporters import desglose_exporter
 from cfdi_app.reports import desglose_conceptos
 from cfdi_app.ui.admin_boveda_page import AdminBovedaPage
+from cfdi_app.ui.avisos_dialog import AvisosDialog
+from cfdi_app.ui.cliente_form import ClienteForm
+from cfdi_app.ui.clientes_page import ClientesPage
+from cfdi_app.ui.descarga_anterior import DescargaPage as DescargaAnterior
+from cfdi_app.ui.descarga_page import SOLICITUDES, DescargaPage
 from cfdi_app.ui.desglose_dialog import DesgloseDialog
 from cfdi_app.ui.desglose_lote_dialog import DesgloseLoteDialog
 from cfdi_app.ui.desglose_xml_dialog import DesgloseXmlDialog
@@ -56,6 +64,9 @@ APP_TITLE = "Procesador CFDI"
 PAGE_INICIO = 0
 PAGE_MODULO = 1
 PAGE_REPORTES = 2
+PAGE_DESCARGA = 3
+PAGE_CLIENTES = 4
+PAGE_CLIENTE = 5
 
 
 class MainWindow(QMainWindow):
@@ -100,6 +111,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._build_menu()
+        self._actualizar_aviso_efirma()
 
         # Recordar ultima carpeta usada (settings.json - ver D14).
         last = settings.get_last_input_dir()
@@ -132,6 +144,37 @@ class MainWindow(QMainWindow):
         self.reportes_page.open_reports_folder.connect(self.on_open_reports_folder_clicked)
         self.reportes_page.open_desglose.connect(self.on_desglose_clicked)
         self._stack.addWidget(self.reportes_page)
+
+        # F6: pagina autocontenida (su hilo vive en ella).
+        self._recargar_boveda_al_entrar = False
+        datos.aplicar_opcion_de_recordar()
+        # La pantalla anterior se puede usar hasta que se apruebe la nueva (D11);
+        # solo existe una de las dos, para no tener dos hilos descargando.
+        anterior = settings.get_descarga_anterior()
+        self.descarga_page = DescargaAnterior() if anterior else DescargaPage()
+        self.descarga_page.go_home.connect(self.show_inicio_page)
+        self.descarga_page.boveda_actualizada.connect(self.on_boveda_actualizada)
+        self.descarga_page.ocupada_cambio.connect(
+            lambda _ocupada: self._actualizar_acciones_ubicacion())
+        self.inicio_page.open_download_page.connect(self.show_descarga_page)
+        self._stack.addWidget(self.descarga_page)
+
+        self.clientes_page = ClientesPage(getattr(self.descarga_page, "abiertas", None))
+        self.clientes_page.go_home.connect(self.show_inicio_page)
+        self.clientes_page.nuevo.connect(lambda: self.show_cliente_form(""))
+        self.clientes_page.editar.connect(self.show_cliente_form)
+        self.clientes_page.descargar.connect(self.show_descarga_para)
+        self.clientes_page.avisos.connect(self.show_avisos_dialog)
+        self._stack.addWidget(self.clientes_page)
+        self.cliente_form = ClienteForm()
+        self.cliente_form.volver.connect(self.show_clientes_page)
+        self.cliente_form.guardado.connect(self.on_cliente_guardado)
+        self.cliente_form.guardado_para_descargar.connect(self.on_cliente_para_descargar)
+        self._stack.addWidget(self.cliente_form)
+        if not anterior:
+            self.descarga_page.nuevo_cliente.connect(lambda: self.show_cliente_form(""))
+        self.inicio_page.open_clients_page.connect(self.show_clientes_page)
+        self.inicio_page.open_requests.connect(self.show_solicitudes)
 
         # Alias para que el resto de la clase (logica preexistente, sin
         # cambios de comportamiento) siga hablando de estos widgets por su
@@ -168,11 +211,12 @@ class MainWindow(QMainWindow):
         self.results_view.filter_changed.connect(self._update_save_filtered_enabled)
 
         self.vault_sidebar.load_requested.connect(self.on_vault_load)
+        self.vault_sidebar.download_requested.connect(self.show_descarga_page)
         self.vault_sidebar.status_message.connect(self.append_log)
         self.vault_sidebar.single_rfc_violation.connect(self.on_single_rfc_violation)
         self.vault_sidebar.multiple_tipos_violation.connect(self.on_multiple_tipos_violation)
 
-        self._stack.setCurrentIndex(PAGE_INICIO)
+        self.show_inicio_page()
 
     def _build_menu(self):
         menu = self.menuBar()
@@ -230,7 +274,16 @@ class MainWindow(QMainWindow):
         self.adopt_vault_action.triggered.connect(self.on_adopt_vault_clicked)
         boveda.addSeparator()
         self.download_action = boveda.addAction("Descargar del SAT…")
-        self.download_action.setEnabled(False)  # F6: CIEC/e.firma (no construido)
+        self.download_action.triggered.connect(self.show_descarga_page)
+        self.clients_action = boveda.addAction("Clientes…")
+        self.clients_action.triggered.connect(self.show_clientes_page)
+        self.alerts_action = boveda.addAction("Avisos de e.firma…")
+        self.alerts_action.triggered.connect(self.show_avisos_dialog)
+        self.old_download_action = boveda.addAction(
+            "Usar la pantalla anterior de descarga")
+        self.old_download_action.setCheckable(True)
+        self.old_download_action.setChecked(settings.get_descarga_anterior())
+        self.old_download_action.triggered.connect(self.on_old_download_toggled)
 
         # D40 preveia este menu para version/licencia; se adelanta un poco
         # (2026-07-19) porque "mover" vs "usar otra carpeta" resulto confuso
@@ -260,10 +313,100 @@ class MainWindow(QMainWindow):
     # --- Navegacion entre paginas (D36) ---------------------------------------
     @Slot()
     def show_module_page(self):
+        if self._recargar_boveda_al_entrar:
+            self._recargar_boveda_al_entrar = False
+            self.vault_sidebar.reload()
         self._stack.setCurrentIndex(PAGE_MODULO)
 
     @Slot()
+    def show_descarga_page(self):
+        self._stack.setCurrentIndex(PAGE_DESCARGA)
+
+    @Slot(str)
+    def show_descarga_para(self, rfc):
+        self.descarga_page.seleccionar_cliente(rfc)
+        self.show_descarga_page()
+
+    @Slot()
+    def show_solicitudes(self):
+        if hasattr(self.descarga_page, "mostrar"):
+            self.descarga_page.mostrar(SOLICITUDES)
+        self.show_descarga_page()
+
+    @Slot()
+    def show_clientes_page(self):
+        self.clientes_page.refrescar()
+        self._stack.setCurrentIndex(PAGE_CLIENTES)
+
+    @Slot(str)
+    def show_cliente_form(self, rfc):
+        self.cliente_form.editar(rfc) if rfc else self.cliente_form.nuevo()
+        self._stack.setCurrentIndex(PAGE_CLIENTE)
+
+    def _recargar_clientes_de_descarga(self):
+        if hasattr(self.descarga_page, "recargar_clientes"):
+            self.descarga_page.recargar_clientes()
+
+    @Slot(str)
+    def on_cliente_guardado(self, rfc):
+        self._recargar_clientes_de_descarga()
+        self.show_clientes_page()
+        self.clientes_page.seleccionar(rfc)
+
+    @Slot(str, object)
+    def on_cliente_para_descargar(self, rfc, firma):
+        self._recargar_clientes_de_descarga()
+        self.show_descarga_para(rfc)
+        if hasattr(self.descarga_page, "usar_efirma"):
+            self.descarga_page.usar_efirma(firma)
+
+    @Slot(bool)
+    def on_old_download_toggled(self, usar):
+        """Clic directo en el menu."""
+        settings.set_descarga_anterior(usar)
+        QMessageBox.information(
+            self, APP_TITLE, "El cambio se aplica al volver a abrir la app.")
+
+    def _actualizar_aviso_inicio(self):
+        resumen = getattr(self.descarga_page, "resumen_pendientes", lambda: None)()
+        self.inicio_page.set_aviso(resumen)
+
+    def _actualizar_aviso_efirma(self):
+        try:
+            hoy = date.today()
+            renglones = [f"{p.rfc}: {reglas.cuando(p.vence, hoy)}"
+                         for p in avisos.pendientes(hoy)]
+        except Exception:       # un aviso no debe impedir abrir la app
+            logger.exception("No se pudieron revisar los vencimientos de e.firma")
+            renglones = []
+        self.inicio_page.set_aviso_efirma(renglones)
+
+    @Slot()
+    def show_avisos_dialog(self):
+        """Clic directo (menu o boton)."""
+        AvisosDialog(self).exec()
+        self.clientes_page.refrescar()
+        self._actualizar_aviso_efirma()
+
+    @Slot(int)
+    def on_boveda_actualizada(self, nuevos):
+        """Llegaron XML del SAT. Si el usuario esta en la boveda no se recarga
+        el arbol (le borraria los meses que tiene marcados): se le avisa."""
+        if self._stack.currentIndex() == PAGE_MODULO:
+            self.append_log(f"\nLlegaron {nuevos} CFDI nuevos del SAT. Pulsa "
+                            "«Recargar» para ver los meses nuevos.")
+        else:
+            self._recargar_boveda_al_entrar = True
+            self.append_log(f"\nLlegaron {nuevos} CFDI nuevos del SAT.")
+
+    def closeEvent(self, event):
+        self.descarga_page.detener()
+        super().closeEvent(event)
+
+    @Slot()
     def show_inicio_page(self):
+        self._actualizar_aviso_inicio()
+        self._actualizar_aviso_efirma()
         self._stack.setCurrentIndex(PAGE_INICIO)
 
     @Slot()
@@ -482,8 +625,8 @@ class MainWindow(QMainWindow):
         # F2.9 (D43/§18.3): mismo criterio que "Guardar Excel..." - hay
         # resultado (DONE) que exportar.
         self.export_csv_action.setEnabled(ws.save_enabled and not moving)
-        self.move_vault_action.setEnabled(state != AppState.PROCESSING and not moving)
-        self.adopt_vault_action.setEnabled(state != AppState.PROCESSING and not moving)
+        self._actualizar_acciones_ubicacion()
+        self.descarga_page.set_bloqueada(self._vault_move_busy)
         self.vault_sidebar.set_busy(state == AppState.PROCESSING or moving)
 
         if state != AppState.PROCESSING:
@@ -503,6 +646,14 @@ class MainWindow(QMainWindow):
 
         self._update_save_filtered_enabled()
         self._refrescar_reportes()
+
+    def _actualizar_acciones_ubicacion(self):
+        """Mover o cambiar la boveda: nunca mientras se procesa, se verifica,
+        se muda o se estan archivando XML del SAT (F6)."""
+        libre = not (self._state == AppState.PROCESSING or self._vault_move_busy
+                     or self._status_busy or self.descarga_page.ocupada)
+        self.move_vault_action.setEnabled(libre)
+        self.adopt_vault_action.setEnabled(libre)
 
     def _refrescar_reportes(self):
         """Mantiene el aviso de Reportes al dia (lote cargado / cargando /

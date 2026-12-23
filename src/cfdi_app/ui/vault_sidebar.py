@@ -52,6 +52,8 @@ class VaultSidebar(QWidget):
     load_requested = Signal(list)
     # Mensaje breve para el log/estado de la ventana (sin dialogos automaticos).
     status_message = Signal(str)
+    # Clic en "Descargar…": la ventana abre la pagina de descarga del SAT (F6).
+    download_requested = Signal()
     # Se marcaron varios RFCs: la ventana muestra el aviso (dialogo nacido del
     # clic directo en "Cargar", legitimo). Lleva la lista de RFCs en conflicto.
     single_rfc_violation = Signal(list)
@@ -100,7 +102,7 @@ class VaultSidebar(QWidget):
         empty_layout.addStretch(1)
         self._empty_label = QLabel(
             "No hay comprobantes en la bóveda todavía.\n"
-            "Usa «Descargar del SAT…» (próximamente) o «Abrir XMLs sueltos…» "
+            "Usa «Descargar…» (abajo) o «Abrir XMLs sueltos…» "
             "(arriba a la derecha).")
         self._empty_label.setWordWrap(True)
         self._empty_label.setAlignment(Qt.AlignHCenter)
@@ -143,9 +145,8 @@ class VaultSidebar(QWidget):
         self.reload_btn.clicked.connect(self.reload)
         self.download_btn = QPushButton("Descargar…")
         self.download_btn.setStyleSheet("QPushButton { padding: 6px 12px; border-radius: 6px; }")
-        self.download_btn.setEnabled(False)  # F6: depende de CIEC/e.firma (no construido)
-        self.download_btn.setToolTip(
-            "Descarga del SAT (CIEC / e.firma) — disponible en una fase futura")
+        self.download_btn.setToolTip("Bajar CFDI del SAT con tu e.firma")
+        self.download_btn.clicked.connect(self.download_requested.emit)
         btn_row.addWidget(self.load_btn, stretch=1)
         btn_row.addWidget(self.reload_btn)
         btn_row.addWidget(self.download_btn)

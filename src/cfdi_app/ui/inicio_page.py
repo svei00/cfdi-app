@@ -50,8 +50,10 @@ _SECONDARY_BTN_STYLESHEET = (
     "QPushButton#module_btn_secondary {"
     "  text-align: left; padding: 16px 20px; border-radius: 8px;"
     "  border: 1px solid palette(mid); background-color: transparent;"
-    "  color: palette(placeholder-text); font-size: 13px;"
+    "  color: palette(text); font-size: 13px;"
     "}"
+    "QPushButton#module_btn_secondary:hover { background-color: palette(alternate-base); }"
+    "QPushButton#module_btn_secondary:disabled { color: palette(placeholder-text); }"
 )
 
 _BANNER_PLACEHOLDER_STYLESHEET = (
@@ -66,6 +68,9 @@ class InicioPage(QWidget):
 
     open_vault_module = Signal()
     open_reports_page = Signal()
+    open_download_page = Signal()
+    open_clients_page = Signal()
+    open_requests = Signal()        # «Continuar» del aviso de pendientes
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -112,6 +117,8 @@ class InicioPage(QWidget):
         layout.addSpacing(4)
         layout.addWidget(self._build_banner())
         layout.addSpacing(10)
+        layout.addWidget(self._build_aviso())
+        layout.addWidget(self._build_aviso_efirma())
 
         self.vault_module_btn = self._build_module_button(
             "Administrador de Bóveda",
@@ -120,10 +127,19 @@ class InicioPage(QWidget):
         self.vault_module_btn.clicked.connect(self.open_vault_module.emit)
         layout.addWidget(self.vault_module_btn)
 
+        self.clients_module_btn = self._build_module_button(
+            "Clientes",
+            "Tus RFC, su e.firma y su última descarga.",
+            enabled=True, primary=False)
+        self.clients_module_btn.clicked.connect(self.open_clients_page.emit)
+        layout.addWidget(self.clients_module_btn)
+
         self.download_module_btn = self._build_module_button(
             "Descargar del SAT",
-            "Próximamente: descarga automática con CIEC o e.firma.",
-            enabled=False, primary=False)
+            "Baja tus CFDI emitidos y recibidos con tu e.firma y los guarda "
+            "en la bóveda.",
+            enabled=True, primary=False)
+        self.download_module_btn.clicked.connect(self.open_download_page.emit)
         layout.addWidget(self.download_module_btn)
 
         # 2026-07-19: ya no es "proximamente" - la app YA genera Excel y el
@@ -139,6 +155,81 @@ class InicioPage(QWidget):
         layout.addWidget(self.reports_module_btn)
 
         return card
+
+    def _build_aviso(self):
+        """Solo aparece si hay algo pedido al SAT que no ha llegado."""
+        self.aviso = QFrame()
+        self.aviso.setObjectName("inicio_aviso")
+        self.aviso.setStyleSheet(
+            "QFrame#inicio_aviso { background-color: palette(alternate-base);"
+            " border: 1px solid palette(mid); border-radius: 8px; }")
+        caja = QVBoxLayout(self.aviso)
+        caja.setContentsMargins(14, 10, 14, 10)
+        caja.setSpacing(2)
+        fila = QHBoxLayout()
+        self.aviso_titulo = QLabel()
+        self.aviso_titulo.setStyleSheet("font-weight: 600;")
+        continuar = QPushButton("Continuar")
+        continuar.clicked.connect(self.open_requests.emit)
+        fila.addWidget(self.aviso_titulo, 1)
+        fila.addWidget(continuar)
+        caja.addLayout(fila)
+        self.aviso_detalle = QLabel()
+        self.aviso_detalle.setWordWrap(True)
+        self.aviso_detalle.setStyleSheet("color: palette(placeholder-text);")
+        caja.addWidget(self.aviso_detalle)
+        self.aviso.hide()
+        return self.aviso
+
+    def set_aviso(self, pendientes):
+        """`pendientes` = (cuantas, [rfc], limite) o None."""
+        self.aviso.setVisible(bool(pendientes))
+        if not pendientes:
+            return
+        cuantas, rfcs, limite = pendientes
+        nombre = "solicitud" if cuantas == 1 else "solicitudes"
+        self.aviso_titulo.setText(f"◷  Tienes {cuantas} {nombre} esperando al SAT")
+        quienes = ", ".join(rfcs[:3]) + ("…" if len(rfcs) > 3 else "")
+        self.aviso_detalle.setText(
+            f"{quienes}. Entra antes del {limite:%d/%m} a las {limite:%H:%M} "
+            "para no perderlas.")
+
+    def _build_aviso_efirma(self):
+        """Solo aparece si alguna e.firma esta por vencer o vencida."""
+        self.aviso_efirma = QFrame()
+        self.aviso_efirma.setObjectName("inicio_aviso")
+        self.aviso_efirma.setStyleSheet(
+            "QFrame#inicio_aviso { background-color: palette(alternate-base);"
+            " border: 1px solid palette(mid); border-radius: 8px; }")
+        caja = QVBoxLayout(self.aviso_efirma)
+        caja.setContentsMargins(14, 10, 14, 10)
+        caja.setSpacing(2)
+        fila = QHBoxLayout()
+        self.aviso_efirma_titulo = QLabel()
+        self.aviso_efirma_titulo.setStyleSheet("font-weight: 600;")
+        ver = QPushButton("Ver")
+        ver.clicked.connect(self.open_clients_page.emit)
+        fila.addWidget(self.aviso_efirma_titulo, 1)
+        fila.addWidget(ver)
+        caja.addLayout(fila)
+        self.aviso_efirma_detalle = QLabel()
+        self.aviso_efirma_detalle.setWordWrap(True)
+        self.aviso_efirma_detalle.setStyleSheet("color: palette(placeholder-text);")
+        caja.addWidget(self.aviso_efirma_detalle)
+        self.aviso_efirma.hide()
+        return self.aviso_efirma
+
+    def set_aviso_efirma(self, renglones):
+        """`renglones` = un texto por e.firma, de la mas urgente a la menos."""
+        self.aviso_efirma.setVisible(bool(renglones))
+        if not renglones:
+            return
+        cuantas = len(renglones)
+        self.aviso_efirma_titulo.setText(
+            "!  Una e.firma por atender" if cuantas == 1
+            else f"!  {cuantas} e.firmas por atender")
+        resto = f"\ny {cuantas - 3} más" if cuantas > 3 else ""
+        self.aviso_efirma_detalle.setText("\n".join(renglones[:3]) + resto)
 
     def _build_banner(self):
         banner = QLabel()

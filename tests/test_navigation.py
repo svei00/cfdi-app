@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
 
 from cfdi_app import paths, settings  # noqa: E402
 from cfdi_app.ui.main_window import (  # noqa: E402
-    MainWindow, PAGE_INICIO, PAGE_MODULO, PAGE_REPORTES,
+    MainWindow, PAGE_DESCARGA, PAGE_INICIO, PAGE_MODULO, PAGE_REPORTES,
 )
 
 _app = QApplication.instance() or QApplication([])
@@ -65,8 +65,15 @@ class TestModuleButtonsDisabled(_NavigationTestCase):
     def test_vault_module_button_is_enabled(self):
         self.assertTrue(self.window.inicio_page.vault_module_btn.isEnabled())
 
-    def test_download_button_is_disabled(self):
-        self.assertFalse(self.window.inicio_page.download_module_btn.isEnabled())
+    def test_download_button_opens_download_page(self):
+        # F6: dejo de ser "proximamente".
+        for boton in (self.window.inicio_page.download_module_btn,
+                      self.window.vault_sidebar.download_btn):
+            self.window.show_inicio_page()
+            self.assertTrue(boton.isEnabled())
+            boton.click()
+            self.assertEqual(self.window._stack.currentIndex(), PAGE_DESCARGA)
+        self.assertTrue(self.window.download_action.isEnabled())
 
     def test_reports_button_is_enabled(self):
         # 2026-07-19: dejo de ser "proximamente" - la app YA genera Excel.

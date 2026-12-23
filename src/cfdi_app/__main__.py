@@ -1,15 +1,22 @@
 # --- cfdi_app/__main__.py ---
 # Punto de entrada de la GUI: `python -m cfdi_app` o `pythonw -m cfdi_app`.
+# Con `--avisos` solo revisa los vencimientos de e.firma y termina (la tarea
+# programada de Windows).
 import sys
 
 from PySide6.QtWidgets import QApplication
 
 from cfdi_app import log_setup
-from cfdi_app.ui.main_window import APP_TITLE, MainWindow
 
 
 def main():
     log_setup.setup_logging()
+
+    if "--avisos" in sys.argv:
+        from cfdi_app.avisos import servicio
+        sys.exit(servicio.ejecutar_sin_ventana(sys.argv))
+
+    from cfdi_app.ui.main_window import APP_TITLE, MainWindow
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)

@@ -15,6 +15,8 @@ Un fixture autouse que, para cada prueba:
      UI quede bloqueada esperando un clic.
 """
 import os
+import smtplib
+import subprocess
 import sys
 
 import pytest
@@ -29,6 +31,13 @@ if _SRC not in sys.path:
 
 def _sin_red(*_args, **_kwargs):
     raise RuntimeError("Red bloqueada en las pruebas (conftest.py)")
+
+
+def _sin_tarea_de_windows(orden):
+    """Consultar dice «no existe»; crear o quitar la tarea revienta."""
+    if orden[:2] == ["schtasks", "/query"]:
+        return subprocess.CompletedProcess(orden, 1, b"", b"")
+    raise RuntimeError("Tarea de Windows bloqueada en las pruebas (conftest.py)")
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +61,12 @@ def _aislar_app(tmp_path, monkeypatch):
 
     monkeypatch.setattr(settings, "get_verificar_sat_al_cargar", lambda: False)
     monkeypatch.setattr(urllib.request, "urlopen", _sin_red)
+    # Avisos: ni correos, ni tareas programadas, ni notificaciones de verdad.
+    from cfdi_app.avisos import notificacion, tarea
+    monkeypatch.setattr(smtplib, "SMTP", _sin_red)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _sin_red)
+    monkeypatch.setattr(tarea, "_ejecutar", _sin_tarea_de_windows)
+    monkeypatch.setattr(notificacion, "mostrar", lambda *a, **k: None)
 
     from cfdi_app.ui.main_window import MainWindow
     monkeypatch.setattr(MainWindow, "_preguntar_estatus_sat_csv",
