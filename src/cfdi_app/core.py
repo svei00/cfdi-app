@@ -423,7 +423,8 @@ def resolver_sujeto_pt(result, vault_root, rfc=None, tipo=None):
     return rfc, tipo
 
 
-def export_report(result, output_path, rfc_sujeto=None, tipo_lote=None):
+def export_report(result, output_path, rfc_sujeto=None, tipo_lote=None,
+                  anual=None):
     """Exporta el ProcessResult a un archivo Excel multi-hoja.
 
     Puede propagar excepciones (p. ej. PermissionError si el archivo destino
@@ -446,10 +447,12 @@ def export_report(result, output_path, rfc_sujeto=None, tipo_lote=None):
             logger.info("Papel de Trabajo omitido: no se pudo determinar el "
                         "sujeto (lote mixto o sin RFC unico).")
             incluir_pt = False
+    # Declaracion anual: solo cuando quien llama la pide (casilla en Reportes).
+    extra = {} if anual is None else {"anual": anual}
     export_to_excel(result.invoice_data, result.nomina_data,
                     result.pagos_data, output_path,
                     incluir_pt=incluir_pt, rfc_sujeto=rfc_sujeto,
-                    tipo_lote=tipo_lote)
+                    tipo_lote=tipo_lote, **extra)
 
 
 def export_report_filtered(invoice_data, nomina_data, pagos_data, output_path):

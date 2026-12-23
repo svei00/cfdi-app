@@ -33,7 +33,7 @@ def autosize_columns(worksheet, dataframe):
 
 def export_to_excel(invoice_data_list, nomina_data_list, pagos_data_list,
                     output_file_path, incluir_pt=False, rfc_sujeto=None,
-                    tipo_lote=None):
+                    tipo_lote=None, anual=None):
     """
     Exporta listas de diccionarios (una para facturas, otra para nóminas, otra para pagos)
     a un archivo de Excel con hojas separadas usando Pandas.
@@ -52,6 +52,8 @@ def export_to_excel(invoice_data_list, nomina_data_list, pagos_data_list,
             "Recibidas", ya resueltos por core.resolver_sujeto_pt. Sin tipo
             (llamadores directos, pruebas) se conserva el comportamiento
             anterior: PT-Recibidas con el sujeto inferido del lote.
+        anual (anual_exporter.PaqueteAnual): si se pasa, agrega al final las
+            hojas de la declaración anual. Sin él, el libro sale como siempre.
 
     Nota (ROADMAP.md §6.6): esta función YA NO atrapa excepciones internamente.
     Si el archivo destino está abierto en Excel (PermissionError) o cualquier
@@ -131,5 +133,10 @@ def export_to_excel(invoice_data_list, nomina_data_list, pagos_data_list,
                     writer.book, invoice_data_list, pagos_data_list, rfc_sujeto)
                 if creadas:
                     logger.info("Agregadas las hojas de Papel de Trabajo (Recibidas).")
+
+        if anual is not None:
+            from cfdi_app.exporters import anual_exporter
+            anual_exporter.escribir_hojas_anual(writer.book, anual)
+            logger.info("Agregadas las hojas de la declaración anual.")
 
     logger.info("Datos exportados exitosamente a Excel: %s", output_file_path)

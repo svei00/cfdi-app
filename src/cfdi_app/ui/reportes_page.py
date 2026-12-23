@@ -5,6 +5,8 @@ Hoy la app YA genera archivos Excel (el botón "Guardar Excel…" del módulo).
 Antes esta opción de la carátula estaba muerta ("próximamente"), ignorando
 esos archivos que ya existen. Ahora es una página real con dos cosas:
 
+0. El panel "Reporte de un ejercicio completo" (casilla de la declaración
+   anual), que vive en `reporte_ejercicio_panel.py`.
 1. Un botón que abre la carpeta donde caen los reportes Excel
    (`Documents\\CFDI-Processor\\Reports` por defecto - es UNA sola carpeta,
    no se separa por Emitidas/Recibidas; ahí aterrizan todos).
@@ -16,8 +18,11 @@ No conoce el motor ni el estado de la app; solo emite `open_reports_folder`
 """
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
+    QWidget,
 )
+
+from cfdi_app.ui.reporte_ejercicio_panel import ReporteEjercicioPanel
 
 _CARD_STYLESHEET = (
     "QFrame#reportes_card {"
@@ -80,13 +85,23 @@ class ReportesPage(QWidget):
         header.addStretch(1)
         outer.addLayout(header)
 
-        outer.addStretch(1)
+        # Con el panel del ejercicio la tarjeta puede no caber en una ventana
+        # baja: se desplaza.
+        contenido = QWidget()
+        cuerpo = QVBoxLayout(contenido)
+        cuerpo.setContentsMargins(0, 0, 0, 0)
+        cuerpo.addStretch(1)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(self._build_card())
         row.addStretch(1)
-        outer.addLayout(row)
-        outer.addStretch(2)
+        cuerpo.addLayout(row)
+        cuerpo.addStretch(2)
+        desplazable = QScrollArea()
+        desplazable.setWidgetResizable(True)
+        desplazable.setFrameShape(QFrame.NoFrame)
+        desplazable.setWidget(contenido)
+        outer.addWidget(desplazable, 1)
 
     def set_desglose_available(self, available, cargando=False,
                                ultimo_periodo=""):
@@ -163,6 +178,9 @@ class ReportesPage(QWidget):
             "color: palette(placeholder-text); padding-left: 4px;")
         layout.addWidget(self.desglose_hint)
         self.set_desglose_available(False)
+
+        self.ejercicio_panel = ReporteEjercicioPanel()
+        layout.addWidget(self.ejercicio_panel)
 
         self.work_papers_btn = QPushButton("Papeles de trabajo y reportes fiscales")
         self.work_papers_btn.setObjectName("reportes_btn_secondary")
