@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QStandardItem
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea,
+    QApplication, QCheckBox, QComboBox, QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -158,6 +158,15 @@ class DescargaPage(QWidget):
         columna = QVBoxLayout(pagina)
         columna.setContentsMargins(0, 0, 0, 0)
         columna.setSpacing(12)
+        self.fin_marco, caja = estilo.tarjeta("aviso", (16, 8, 16, 8))
+        self.fin_label = estilo.label("", "fuerte", True)
+        entendido = estilo.boton("Entendido")
+        entendido.clicked.connect(self.fin_marco.hide)
+        linea = estilo.fila(self.fin_label, entendido)
+        linea.setStretch(0, 1)
+        caja.addLayout(linea)
+        self.fin_marco.hide()           # sale cuando el portal termina bien
+        columna.addWidget(self.fin_marco)
         marco, caja = estilo.tarjeta(margenes=(24, 18, 24, 18), espacio=10)
         caja.addWidget(estilo.label("¿De quién?", "preg"))
         self.cliente_combo = QComboBox()
@@ -412,6 +421,7 @@ class DescargaPage(QWidget):
                          "Falta la autorización del titular: abre el cliente en Clientes.")
             return
         settings.set_last_rfc(rfc)
+        self.fin_marco.hide()
         self._quitar_portal()              # el anterior y su sesion
         self._portal = crear_portal(rfc, tipos, pedidos, self)
         self._portal.terminado.connect(self._on_portal_terminado)
@@ -431,6 +441,12 @@ class DescargaPage(QWidget):
         self.ocupada_cambio.emit(self.ocupada)
         if nuevos:
             self.boveda_actualizada.emit(nuevos)
+        panel = self._portal
+        if panel and getattr(panel, "completo", False):   # con fallas se queda a la vista
+            estilo.pinta(self.fin_label, "ok", f"✓  {panel.rfc}. {panel.resumen}")
+            self._quitar_portal()
+            self.fin_marco.show()
+            QApplication.alert(self.window())     # parpadea en la barra de tareas
 
     @Slot()
     def _quitar_portal(self):

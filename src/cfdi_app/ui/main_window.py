@@ -41,6 +41,8 @@ from cfdi_app.clientes import datos
 from cfdi_app.exporters import desglose_exporter
 from cfdi_app.reports import desglose_conceptos
 from cfdi_app.ui.admin_boveda_page import AdminBovedaPage
+from cfdi_app.ui import anual_boveda
+from cfdi_app.reports import anual_servicio
 from cfdi_app.ui.avisos_dialog import AvisosDialog
 from cfdi_app.ui.cliente_form import ClienteForm
 from cfdi_app.ui.clientes_page import ClientesPage
@@ -193,6 +195,10 @@ class MainWindow(QMainWindow):
         self.sat_status_label = self.admin_page.sat_status_label
         self.results_view = self.admin_page.results_view
         self.log_view = self.admin_page.log_view
+        self.anual_check = self.admin_page.anual_check
+        self.anual_estado = self.admin_page.anual_estado
+        self._anual = anual_boveda.GeneradorAnual(self)
+        self._anual.terminado.connect(self.on_anual_terminada)
 
         # F2.10 etapa 3: clic derecho en Facturas -> desglose de ese XML.
         self.results_view.desglose_requested.connect(
@@ -401,6 +407,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.descarga_page.detener()
+        self._anual.detener()
         super().closeEvent(event)
 
     @Slot()
@@ -646,6 +653,61 @@ class MainWindow(QMainWindow):
 
         self._update_save_filtered_enabled()
         self._refrescar_reportes()
+        self._actualizar_anual()
+
+    # --- Declaracion anual dentro del reporte -------------------------------
+    def _sujeto_anual(self):
+        if self._state != AppState.DONE:
+            return "", []
+        return anual_boveda.sujeto_de(self._carga_en_curso, settings.get_vault_root())
+
+    def _actualizar_anual(self):
+        rfc, anios = self._sujeto_anual()
+        self.anual_check.setVisible(bool(rfc))
+        self.anual_estado.setVisible(bool(rfc))
+        un_anio = len(anios) == 1
+        self.anual_check.setEnabled(un_anio and not self._anual.ocupado)
+        if not un_anio:
+            self.anual_check.setChecked(False)
+        if rfc != getattr(self, "_anual_rfc", ""):
+            self._anual_rfc = rfc           # otro cliente: empieza sin marcar
+            self.anual_check.setChecked(False)
+        if self._state == AppState.PROCESSING:
+            self.anual_estado.clear()       # lo dicho era del lote anterior
+        elif rfc and not un_anio:
+            self.anual_estado.setText("(carga un solo año)")
+        self.save_btn.setEnabled(self.save_btn.isEnabled() and not self._anual.ocupado)
+
+    def _guardar_anual(self, rfc, anio):
+        carpeta = settings.get_last_save_dir() or paths.REPORTS_DIR
+        destino, _ = QFileDialog.getSaveFileName(
+            self, "Guardar el reporte con la declaración anual",
+            os.path.join(carpeta, anual_servicio.nombre_sugerido(rfc, anio, True)),
+            "Archivos de Excel (*.xlsx)")
+        if not destino:
+            self.append_log("Exportacion cancelada por el usuario.")
+            return
+        if not destino.lower().endswith(".xlsx"):
+            destino += ".xlsx"
+        settings.set_last_save_dir(os.path.dirname(destino))
+        self.anual_estado.setText(f"Generando el reporte de todo {anio}…")
+        self.append_log(f"\nGenerando el reporte {anio} con declaración anual…")
+        self._anual.generar(rfc, anio, destino)
+        self.anual_check.setEnabled(False)
+        self.save_btn.setEnabled(False)
+
+    @Slot(bool, str, str)
+    def on_anual_terminada(self, ok, ruta, texto):
+        """Solo muta widgets (llega desde el hilo): ningun dialogo."""
+        if self._state == AppState.DONE:
+            self._apply_state(self._state)
+        self.anual_estado.setText(("✓ " if ok else "✕ ") + texto)
+        self.append_log(texto)
+        if ok:
+            self._last_saved_path = ruta
+            self.append_log(f"Excel guardado en: {ruta}")
+            self.open_btn.setEnabled(True)
+            self.open_folder_btn.setEnabled(True)
 
     def _actualizar_acciones_ubicacion(self):
         """Mover o cambiar la boveda: nunca mientras se procesa, se verifica,
@@ -1046,6 +1108,12 @@ class MainWindow(QMainWindow):
         if (self._state != AppState.DONE or self._last_result is None
                 or self._status_busy):
             return
+
+        if self.anual_check.isChecked():
+            rfc, anios = self._sujeto_anual()
+            if rfc and len(anios) == 1:
+                self._guardar_anual(rfc, anios[0])
+                return
 
         default_name = core.build_default_filename(self._last_result.all_parsed_data)
         # D14: proponer la ultima carpeta donde se guardo un Excel; si no hay

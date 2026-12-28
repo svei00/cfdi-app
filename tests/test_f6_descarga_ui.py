@@ -279,6 +279,7 @@ class PortalFalso(QWidget):
 
     def __init__(self, rfc, tipos, pedidos, padre):
         super().__init__(padre)
+        self.rfc, self.completo, self.resumen = rfc, False, ""
         self.datos = (rfc, tipos, pedidos)
 
 
@@ -308,6 +309,24 @@ def test_sin_efirma_se_da_de_alta_y_va_por_el_portal(ventana, sat, monkeypatch):
     assert not p.portal_activo and ventana.move_vault_action.isEnabled()
     abiertos[0].cerrado.emit()
     assert p.portal_tab.isHidden() and p.vistas.currentIndex() == descarga_page.NUEVA
+
+
+def test_al_terminar_bien_el_portal_se_cierra_y_avisa(ventana, monkeypatch):
+    abiertos = []
+    monkeypatch.setattr(descarga_page, "crear_portal",
+                        lambda *a: abiertos.append(PortalFalso(*a)) or abiertos[-1])
+    ventana.show_cliente_form("")
+    form = ventana.cliente_form
+    form.rfc_edit.setText(OTRO)
+    form.ciec_edit.setText("clave-del-sat")
+    form.consentimiento_chk.setChecked(True)
+    form.descargar_btn.click()
+    p = ventana.descarga_page
+    pedir_enero(p)
+    abiertos[0].completo, abiertos[0].resumen = True, "Listo: 3 en el SAT."
+    abiertos[0].terminado.emit(0)
+    assert p.portal_tab.isHidden() and p.vistas.currentIndex() == descarga_page.NUEVA
+    assert not p.fin_marco.isHidden() and "Listo: 3" in p.fin_label.text()
 
 
 def test_sin_efirma_pide_contrasena_y_no_pisa_a_quien_la_tiene(ventana, tmp_path):

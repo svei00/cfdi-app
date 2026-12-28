@@ -20,8 +20,8 @@ carátula está al frente (QStackedWidget oculta esta página por completo).
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton,
-    QSplitter, QVBoxLayout, QWidget,
+    QCheckBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar,
+    QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 from cfdi_app.ui.results_view import ResultsView
@@ -131,6 +131,19 @@ class AdminBovedaPage(QWidget):
         action_row.addWidget(self.open_btn)
         action_row.addWidget(self.open_folder_btn)
         layout.addLayout(action_row)
+
+        # La anual va dentro del mismo reporte: se marca aqui y se guarda con
+        # «Guardar Excel…». Solo sale si lo cargado es de una persona fisica.
+        self.anual_check = QCheckBox(
+            "Incluir declaración anual (proyección de ISR) en el reporte")
+        self.anual_estado = QLabel("")
+        self.anual_estado.setWordWrap(True)
+        anual_row = QHBoxLayout()
+        anual_row.addWidget(self.anual_check)
+        anual_row.addWidget(self.anual_estado, stretch=1)
+        layout.addLayout(anual_row)
+        self.anual_check.hide()
+        self.anual_estado.hide()
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setValue(0)

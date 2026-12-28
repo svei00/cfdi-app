@@ -97,7 +97,10 @@ def busqueda_js(tipo, anio, mes, dia=0):
     return """(() => {
   const faltan = [];
   for (const [id, valor] of Object.entries(%s)) {
-    const e = document.getElementById('ctl00_MainContent_' + id) || document.getElementById(id);
+    // En el portal real el año de Recibidas se llama solo "DdlAnio".
+    const e = document.getElementById('ctl00_MainContent_' + id) || document.getElementById(id)
+      || document.querySelector('[name$="' + id.split('_').join('$') + '"]')
+      || document.getElementById(id.replace('CldFecha_', ''));
     if (e) e.value = valor; else faltan.push(id);
   }
   const buscar = document.getElementById('ctl00_MainContent_BtnBusqueda');
@@ -123,6 +126,7 @@ class PanelPortal(QWidget):
         self.plan = periodos.por_mes(pedidos, date.today())
         self.total = {"encontrados": 0, "guardados": 0, "existentes": 0}
         self.resultado = None
+        self.completo, self.resumen = False, ""   # completo = no falto nada
         self.activa = True          # falso al terminar o cerrar
         self._flujo = None
         self._intentos_acceso = 0
@@ -294,6 +298,7 @@ class PanelPortal(QWidget):
         raise TimeoutError("el portal no respondió")
 
     def _terminar(self, texto):
+        self.resumen = texto
         self.decir(texto)
         self._acabar()
 
@@ -339,6 +344,7 @@ class PanelPortal(QWidget):
             texto += f" OJO: pasan de 500 en un solo día ({', '.join(llenos)}); faltan."
         if not seguir:
             texto += " Vuelve a pedirlo después: sigue con lo que falte."
+        self.completo = seguir and not faltan and not llenos
         self._terminar(texto)
 
     def _buscar(self, tipo, anio, mes, dia=0):
@@ -357,7 +363,9 @@ class PanelPortal(QWidget):
         yield "espera", 2500
         yield from self._hasta(_LIBRE)
         yield "espera", 1000
-        return json.loads((yield "js", _LEER_FILAS) or "[]")
+        filas = json.loads((yield "js", _LEER_FILAS) or "[]")
+        logger.info("Portal %s: %s de %s: %d en el SAT", self.rfc, tipo, cuando, len(filas))
+        return filas
 
     def _bajar(self, tipo, filas, boveda, indice):
         """Baja y guarda lo que falte. False = el portal ya no entrega mas."""
