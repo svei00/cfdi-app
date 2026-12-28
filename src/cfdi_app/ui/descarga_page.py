@@ -1,6 +1,8 @@
 """Página "Descargar del SAT": dos vistas, «Nueva descarga» y «Solicitudes».
 
-Varias e.firmas pueden quedar abiertas hasta cerrar la app. Lo que se pide se
+Cada cliente va por su camino: con e.firma, por el Web Service; con solo la
+contraseña del SAT, por el portal (`portal_panel`, embebido aqui; el captcha lo
+escribe la persona). Varias e.firmas pueden quedar abiertas hasta cerrar la app. Lo que se pide se
 anota primero en la bitácora (nada se pierde al cerrar) y un solo hilo lo manda
 y lo revisa, cliente por cliente; la página vuelve a mirar cada dos minutos.
 
@@ -44,7 +46,13 @@ _ESTADOS = {
 }
 _CON_FALLA = (sol.FALLO, sol.INCOMPLETA, sol.RECHAZADA)
 _REPETIBLES = (*_CON_FALLA, sol.VACIA, sol.COMPLETA)
-NUEVA, SOLICITUDES = 0, 1
+NUEVA, SOLICITUDES, PORTAL = 0, 1, 2
+
+
+def crear_portal(rfc, tipos, pedidos, padre):
+    """El navegador se carga hasta que hace falta (pesa)."""
+    from cfdi_app.ui.portal_panel import PanelPortal
+    return PanelPortal(rfc, tipos, pedidos, padre)
 
 
 def meses_hechos(solicitudes, rfc, tipos):
@@ -76,6 +84,9 @@ class DescargaPage(QWidget):
         super().__init__(parent)
         self.ocupada = False
         self._bloqueada = False
+        self.portal_activo = False   # hay una descarga por el portal en curso
+        self._portal = None
+        self._solo_clave = set()     # clientes sin e.firma, con contraseña del SAT
         self._abiertas = {}          # {rfc: ClienteSat}, hasta cerrar la app
         self._thread = self._worker = None
         self._otra_vez = False       # se pidio algo mientras el hilo trabajaba
@@ -108,6 +119,10 @@ class DescargaPage(QWidget):
         self.solicitudes_tab.clicked.connect(lambda: self.mostrar(SOLICITUDES))
         cabecera.addWidget(self.nueva_tab)
         cabecera.addWidget(self.solicitudes_tab)
+        self.portal_tab = estilo.boton("Portal del SAT", "seg", True)
+        self.portal_tab.clicked.connect(lambda: self.mostrar(PORTAL))
+        self.portal_tab.hide()          # solo mientras hay un portal abierto
+        cabecera.addWidget(self.portal_tab)
         raiz.addLayout(cabecera)
 
         self.vistas = QStackedWidget()
@@ -125,8 +140,8 @@ class DescargaPage(QWidget):
         marco.setFixedWidth(560)
         caja.addWidget(estilo.label("Primero da de alta a un cliente", "grande"))
         caja.addWidget(estilo.label(
-            "Necesitas su e.firma: el archivo .cer, el archivo .key y la contraseña.",
-            "nota", True))
+            "Necesitas su e.firma (.cer, .key y contraseña) o, si no la tienes, su "
+            "contraseña del SAT.", "nota", True))
         for texto in ("1   Das de alta al cliente una sola vez.",
                       "2   Eliges qué año, mes o días bajar, o todo de golpe.",
                       "3   El SAT prepara los archivos y la app los guarda en tu bóveda."):
@@ -264,6 +279,7 @@ class DescargaPage(QWidget):
         self.vistas.setCurrentIndex(cual)
         self.nueva_tab.setChecked(cual == NUEVA)
         self.solicitudes_tab.setChecked(cual == SOLICITUDES)
+        self.portal_tab.setChecked(cual == PORTAL)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -282,18 +298,28 @@ class DescargaPage(QWidget):
 
     def recargar_clientes(self):
         elegido = self.rfc_elegido() or settings.get_last_rfc()
-        clientes = [c for c in datos.catalogo().listar() if c["cer"] and c["key"]]
+        credenciales = datos.credenciales()
+        clientes, self._solo_clave = [], set()
+        for c in datos.catalogo().listar():
+            if c["cer"] and c["key"]:
+                clientes.append(c)
+            elif credenciales.tiene(c["rfc"], cred.CIEC):
+                clientes.append(c)
+                self._solo_clave.add(c["rfc"])
         self.cliente_combo.blockSignals(True)
         self.cliente_combo.clear()
         for c in clientes:
-            self.cliente_combo.addItem(
-                "  ·  ".join(t for t in (c["rfc"], c["nombre"]) if t), c["rfc"])
+            texto = "  ·  ".join(t for t in (c["rfc"], c["nombre"]) if t)
+            if c["rfc"] in self._solo_clave:
+                texto += "   (sin e.firma: portal del SAT)"
+            self.cliente_combo.addItem(texto, c["rfc"])
         indice = self.cliente_combo.findData(elegido)
         self.cliente_combo.setCurrentIndex(max(indice, 0) if clientes else -1)
         self.cliente_combo.blockSignals(False)
         if self.rfc_elegido() != elegido:
             self.password_edit.clear()
-        for rfc in set(self._abiertas) - {c["rfc"] for c in clientes}:
+        for rfc in set(self._abiertas) - {c["rfc"] for c in clientes} | (
+                set(self._abiertas) & self._solo_clave):
             self.cerrar_efirma(rfc)
         self.nueva_stack.setCurrentIndex(1 if clientes else 0)
         self._al_cambiar_eleccion()
@@ -355,6 +381,9 @@ class DescargaPage(QWidget):
         pedidos = self.selector.periodos()
         if self._bloqueada or not rfc or not tipos or not pedidos:
             return
+        if rfc in self._solo_clave:
+            self._abrir_portal(rfc, tipos, pedidos)
+            return
         contrasena = self.password_edit.text()
         self.password_edit.clear()
         firma = None
@@ -373,6 +402,45 @@ class DescargaPage(QWidget):
         else:
             self._refrescar()
             self._iniciar(pedido_por_el_usuario=True)
+
+    def _abrir_portal(self, rfc, tipos, pedidos):
+        if self.portal_activo:
+            self.mostrar(PORTAL)
+            return
+        if not datos.bitacora().tiene_consentimiento(rfc):
+            estilo.pinta(self.detalle_label, "mal",
+                         "Falta la autorización del titular: abre el cliente en Clientes.")
+            return
+        settings.set_last_rfc(rfc)
+        self._quitar_portal()              # el anterior y su sesion
+        self._portal = crear_portal(rfc, tipos, pedidos, self)
+        self._portal.terminado.connect(self._on_portal_terminado)
+        self._portal.cerrado.connect(self._quitar_portal)
+        self.vistas.addWidget(self._portal)
+        self.portal_activo = True
+        self.portal_tab.show()
+        self.mostrar(PORTAL)
+        self.selector.limpiar()
+        self._actualizar_controles()
+        self.ocupada_cambio.emit(True)
+
+    @Slot(int)
+    def _on_portal_terminado(self, nuevos):
+        self.portal_activo = False
+        self._actualizar_controles()
+        self.ocupada_cambio.emit(self.ocupada)
+        if nuevos:
+            self.boveda_actualizada.emit(nuevos)
+
+    @Slot()
+    def _quitar_portal(self):
+        if not self._portal:
+            return
+        panel, self._portal = self._portal, None
+        self.portal_tab.hide()
+        self.mostrar(NUEVA)
+        self.vistas.removeWidget(panel)
+        panel.deleteLater()
 
     def _encolar(self, rfc, tipos, pedidos):
         if not self.bitacora.activas():
@@ -473,6 +541,8 @@ class DescargaPage(QWidget):
     def detener(self):
         """Al cerrar la app: pide parar y espera un momento. Lo pendiente queda
         anotado y se retoma la proxima vez."""
+        if self.portal_activo:
+            self._portal.close()
         self._timer.stop()
         self._reloj.stop()
         self._otra_vez = False
@@ -521,18 +591,24 @@ class DescargaPage(QWidget):
                 cuando = ", ".join(periodos.texto(p) for p in pedidos)
             else:
                 cuando = f"{len(pedidos)} periodos"
-            resumen = f"{n} {'solicitud' if n == 1 else 'solicitudes'}: {cuando}"
+            if rfc in self._solo_clave:     # el portal no lleva solicitudes
+                resumen = f"{' y '.join(tipos)}: {cuando}"
+            else:
+                resumen = f"{n} {'solicitud' if n == 1 else 'solicitudes'}: {cuando}"
         self.resumen_label.setText(resumen)
         boveda = settings.get_vault_root()
+        portal = rfc in self._solo_clave
         estilo.pinta(self.detalle_label, None,
-                     f"Se guardan en {os.path.basename(boveda)}\\{rfc or 'RFC'}. "
+                     ("Se abre el portal del SAT: tecleas el captcha. " if portal else "")
+                     + f"Se guardan en {os.path.basename(boveda)}\\{rfc or 'RFC'}. "
                      "Lo que ya tienes no se toca.")
+        self.pedir_btn.setText("Abrir el portal del SAT" if portal else "Pedir y descargar")
 
         estilo.pinta(self.abierta_label, "ok", "✓  e.firma abierta")
         for w in (self.abierta_label, self.cerrar_btn):
             w.setVisible(abierta)
         for w in (self.password_titulo, self.password_edit):
-            w.setVisible(not abierta)
+            w.setVisible(not abierta and not portal)
         self.password_edit.setPlaceholderText("Guardada" if guardada else "")
         self.pedir_btn.setEnabled(bool(rfc and n) and not self._bloqueada)
         self.revisar_btn.setEnabled(

@@ -17,7 +17,7 @@ from cfdi_app.clientes import datos
 from cfdi_app.sat_descarga import solicitudes as sol
 from cfdi_app.ui import estilo
 
-_COLUMNAS = ("RFC", "Nombre", "e.firma", "CIEC", "Última descarga")
+_COLUMNAS = ("RFC", "Nombre", "e.firma", "Contraseña SAT", "Última descarga")
 
 
 def _estado_efirma(cliente, hoy, pendiente):
@@ -66,6 +66,7 @@ class ClientesPage(QWidget):
         super().__init__(parent)
         self._abiertas = abiertas or (lambda: ())
         self._con_efirma = set()
+        self._con_clave = set()      # con contraseña del SAT guardada
         self._pendientes = set()
         self.setStyleSheet(estilo.ESTILO)
 
@@ -104,8 +105,9 @@ class ClientesPage(QWidget):
         self.tabla.setModel(self.filtro)
         caja.addWidget(self.tabla, 1)
         caja.addWidget(estilo.label(
-            "Los RFC que ya tienen carpeta en la bóveda aparecen solos; solo "
-            "falta agregarles su e.firma.", "nota", True))
+            "Los RFC que ya tienen carpeta en la bóveda aparecen solos. Para descargar "
+            "agrégales su e.firma o, si no la tienes, su contraseña del SAT.",
+            "nota", True))
         raiz.addWidget(marco, 1)
 
         self.buscar_edit.textChanged.connect(self.filtro.setFilterFixedString)
@@ -133,22 +135,26 @@ class ClientesPage(QWidget):
         con_ciec, abiertas, hoy = datos.credenciales(), set(self._abiertas()), date.today()
 
         self.modelo.removeRows(0, self.modelo.rowCount())
-        self._con_efirma = set()
+        self._con_efirma, self._con_clave = set(), set()
         for rfc in sorted(set(catalogo) | en_boveda):
             cliente = catalogo.get(rfc)
             if cliente and cliente["cer"]:
                 self._con_efirma.add(rfc)
+            if con_ciec.tiene(rfc, cred.CIEC):
+                self._con_clave.add(rfc)
             efirma, c_efirma = _estado_efirma(cliente, hoy, rfc in self._pendientes)
             ultima, c_ultima = _ultima_descarga(
                 por_rfc.get(rfc, []), rfc in en_boveda, rfc in abiertas)
             celdas = [QStandardItem(v) for v in (
                 rfc, (cliente or {}).get("nombre") or "—", efirma,
-                "Guardada" if con_ciec.tiene(rfc, cred.CIEC) else "—", ultima)]
-            for celda, clave in ((celdas[2], c_efirma), (celdas[4], c_ultima)):
+                "✓" if rfc in self._con_clave else "—", ultima)]
+            celdas[3].setTextAlignment(Qt.AlignCenter)
+            for celda, clave in ((celdas[2], c_efirma), (celdas[4], c_ultima),
+                                 (celdas[3], "ok" if rfc in self._con_clave else None)):
                 if clave:
                     celda.setForeground(QColor(estilo.color(clave)))
             self.modelo.appendRow(celdas)
-        for columna, ancho in enumerate((140, 280, 260, 90)):
+        for columna, ancho in enumerate((140, 260, 250, 120)):
             self.tabla.setColumnWidth(columna, ancho)
         self.seleccionar(elegido)
 
@@ -182,7 +188,7 @@ class ClientesPage(QWidget):
     @Slot()
     def _descargar(self):
         rfc = self.rfc_elegido()
-        if rfc in self._con_efirma:
+        if rfc in self._con_efirma or rfc in self._con_clave:
             self.descargar.emit(rfc)
         elif rfc:
-            self.editar.emit(rfc)   # primero hay que darle su e.firma
+            self.editar.emit(rfc)   # primero su e.firma o su contraseña

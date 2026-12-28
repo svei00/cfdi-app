@@ -5,15 +5,15 @@ import uuid as uuidlib
 from datetime import date
 
 import pytest
-from PySide6.QtCore import QEventLoop, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QEventLoop, Qt, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 import efirma_sintetica as fs
 from sat_falso import SatFalso, cfdi, hacer_zip
 from cfdi_app import paths, settings
 from cfdi_app.clientes import credenciales as cred
 from cfdi_app.clientes import datos
-from cfdi_app.sat_descarga import cliente, servicio
+from cfdi_app.sat_descarga import cliente, periodos, servicio
 from cfdi_app.sat_descarga import solicitudes as sol
 from cfdi_app.ui import descarga_page
 from cfdi_app.ui.main_window import (
@@ -149,7 +149,7 @@ def test_clientes_muestra_vigencia_ciec_y_carpetas_sin_alta(ventana, tmp_path):
     pagina = ventana.clientes_page
     filas = {pagina.modelo.item(i, 0).text(): [pagina.modelo.item(i, c).text()
              for c in range(5)] for i in range(pagina.modelo.rowCount())}
-    assert filas[fs.RFC][2].startswith("✓") and filas[fs.RFC][3] == "Guardada"
+    assert filas[fs.RFC][2].startswith("✓") and filas[fs.RFC][3] == "✓"
     assert filas[OTRO][2] == "Sin e.firma" and "bóveda" in filas[OTRO][4]
 
     pagina.seleccionar(OTRO)          # sin e.firma: descargar lleva a darsela
@@ -271,6 +271,73 @@ def test_el_menu_puede_regresar_a_la_pantalla_anterior(ventana, monkeypatch):
     monkeypatch.setattr(QMessageBox, "information", lambda *_a: None)
     ventana.old_download_action.trigger()
     assert settings.get_descarga_anterior()
+
+
+class PortalFalso(QWidget):
+    terminado = Signal(int)
+    cerrado = Signal()
+
+    def __init__(self, rfc, tipos, pedidos, padre):
+        super().__init__(padre)
+        self.datos = (rfc, tipos, pedidos)
+
+
+def test_sin_efirma_se_da_de_alta_y_va_por_el_portal(ventana, sat, monkeypatch):
+    abiertos = []
+    monkeypatch.setattr(descarga_page, "crear_portal",
+                        lambda *a: abiertos.append(PortalFalso(*a)) or abiertos[-1])
+    ventana.show_cliente_form("")
+    form = ventana.cliente_form
+    form.rfc_edit.setText(OTRO.lower())
+    form.ciec_edit.setText("clave-del-sat")
+    form.guardar_btn.click()
+    assert "autorización" in form.error_label.text()
+    form.consentimiento_chk.setChecked(True)
+    form.descargar_btn.click()
+
+    p = ventana.descarga_page
+    assert ventana._stack.currentIndex() == PAGE_DESCARGA and p.rfc_elegido() == OTRO
+    assert "portal" in p.cliente_combo.currentText()
+    assert p.pedir_btn.text() == "Abrir el portal del SAT" and p.password_edit.isHidden()
+    pedir_enero(p)
+    assert abiertos[0].datos == (OTRO, ["Recibidas"], [f"{ANIO}-01"])
+    assert p.portal_activo and not ventana.move_vault_action.isEnabled()
+    assert p.vistas.currentWidget() is abiertos[0] and not p.portal_tab.isHidden()
+    assert p.bitacora.listar() == [] and sat.llamadas == []
+    abiertos[0].terminado.emit(0)
+    assert not p.portal_activo and ventana.move_vault_action.isEnabled()
+    abiertos[0].cerrado.emit()
+    assert p.portal_tab.isHidden() and p.vistas.currentIndex() == descarga_page.NUEVA
+
+
+def test_sin_efirma_pide_contrasena_y_no_pisa_a_quien_la_tiene(ventana, tmp_path):
+    llenar_alta(ventana, tmp_path).guardar_btn.click()
+    ventana.show_cliente_form("")
+    form = ventana.cliente_form
+    form.rfc_edit.setText(OTRO)
+    form.guardar_btn.click()
+    assert "contraseña del SAT" in form.error_label.text()
+    form.rfc_edit.setText(fs.RFC)
+    form.ciec_edit.setText("x")
+    form.consentimiento_chk.setChecked(True)
+    form.guardar_btn.click()
+    assert "ya está dado de alta" in form.error_label.text()
+    assert datos.catalogo().obtener(fs.RFC)["cer"]
+
+
+@pytest.mark.parametrize("pedidos, plan", [
+    (["2026-11"], [(2026, 11, ())]),
+    (["2026-12-03/2026-12-05"], [(2026, 12, (3, 4, 5))]),
+    (["2026-12-01/2026-12-22"], [(2026, 12, ())]),       # lo que va del mes
+    (["2027-01"], []),
+])
+def test_plan_de_consultas_del_portal(pedidos, plan):
+    assert periodos.por_mes(pedidos, date(2026, 12, 22)) == plan
+
+
+def test_el_anio_en_curso_llega_hasta_hoy():
+    plan = periodos.por_mes(["2026"], date(2026, 3, 10))
+    assert plan == [(2026, 1, ()), (2026, 2, ()), (2026, 3, ())]
 
 
 def test_selector_arma_meses_anio_dias_y_todo(monkeypatch):

@@ -75,3 +75,22 @@ def cubre(periodo, anio, numero):
     desde, hasta = limites(periodo)
     return desde <= date(anio, numero, 1) and hasta >= date(
         anio, numero, calendar.monthrange(anio, numero)[1])
+
+
+def por_mes(pedidos, hoy):
+    """[(año, mes, dias)] para consultar el portal, sin fechas futuras.
+    `dias` vacio = el mes completo (o lo que va de él)."""
+    elegidos = {}                          # {(año, mes): set(dias) | None=completo}
+    for periodo in pedidos:
+        desde, hasta = limites(periodo)
+        anio, mes = desde.year, desde.month
+        while date(anio, mes, 1) <= min(hasta, hoy):
+            primero = date(anio, mes, 1)
+            ultimo = date(anio, mes, calendar.monthrange(anio, mes)[1])
+            a, b = max(desde, primero), min(hasta, ultimo, hoy)
+            if a == primero and b == min(ultimo, hoy):
+                elegidos[anio, mes] = None
+            elif a <= b and elegidos.get((anio, mes), set()) is not None:
+                elegidos.setdefault((anio, mes), set()).update(range(a.day, b.day + 1))
+            anio, mes = (anio + 1, 1) if mes == 12 else (anio, mes + 1)
+    return [(a, m, tuple(sorted(dias or ()))) for (a, m), dias in sorted(elegidos.items())]

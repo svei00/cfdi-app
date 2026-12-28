@@ -1,8 +1,9 @@
-"""Alta y edición de un cliente: e.firma y CIEC.
+"""Alta y edición de un cliente: e.firma y/o contraseña del SAT.
 
 La contraseña de la e.firma se usa para comprobar que abre la llave y no se
-guarda (salvo la opción del programador). La CIEC se guarda cifrada y NO se usa
-para descargar. Los diálogos solo salen por un clic del usuario.
+guarda (salvo la opción del programador). La contraseña del SAT (antes CIEC) se
+guarda cifrada y sirve para descargar por el portal cuando no hay e.firma. Los
+diálogos solo salen por un clic del usuario.
 """
 import os
 from datetime import date, datetime
@@ -21,8 +22,8 @@ from cfdi_app.clientes import datos
 from cfdi_app.sat_descarga import efirma as ef
 from cfdi_app.ui import estilo
 
-TEXTO_CONSENTIMIENTO = ("Tengo autorización del titular para usar esta e.firma "
-                        "y descargar sus CFDI del SAT")
+TEXTO_CONSENTIMIENTO = ("Tengo autorización del titular para usar su e.firma o su "
+                        "contraseña y descargar sus CFDI del SAT")
 
 
 class ClienteForm(QWidget):
@@ -52,10 +53,24 @@ class ClienteForm(QWidget):
         marco, caja = estilo.tarjeta(espacio=9)
         marco.setMaximumWidth(760)
         marco.setMinimumWidth(680)
-        caja.addWidget(estilo.label("e.firma", "preg"))
+        caja.addWidget(estilo.label("Cliente", "preg"))
+        rejilla = QGridLayout()
+        rejilla.setColumnMinimumWidth(0, 130)
+        self.rfc_edit = QLineEdit()
+        self.rfc_edit.setMaxLength(13)
+        self.rfc_edit.setFixedWidth(200)
+        self.nombre_edit = QLineEdit()
+        rejilla.addWidget(estilo.label("RFC"), 0, 0)
+        rejilla.addWidget(self.rfc_edit, 0, 1)
+        rejilla.addWidget(estilo.label("Nombre"), 1, 0)
+        rejilla.addWidget(self.nombre_edit, 1, 1)
+        caja.addLayout(rejilla)
+        caja.addWidget(estilo.raya())
+
+        caja.addWidget(estilo.label("e.firma (si la tienes)", "preg"))
         caja.addWidget(estilo.label(
-            "Elige el .cer y lo demás se llena solo: el RFC y el nombre vienen "
-            "dentro del certificado.", "nota", True))
+            "Elige el .cer y el RFC y el nombre se llenan solos. Si el cliente no te "
+            "la da, brinca a la contraseña del SAT.", "nota", True))
 
         rejilla = QGridLayout()
         rejilla.setColumnMinimumWidth(0, 130)
@@ -86,13 +101,31 @@ class ClienteForm(QWidget):
         self.password_label = estilo.label("", "nota", True)
         self.recordar_chk = QCheckBox(
             "Recordar la contraseña de esta e.firma en esta PC (opción de programador)")
-        rejilla.addWidget(estilo.label("Contraseña"), 0, 0)
+        rejilla.addWidget(estilo.label("Contraseña e.firma"), 0, 0)
         rejilla.addWidget(self.password_edit, 0, 1)
         rejilla.addWidget(self.probar_btn, 0, 2)
         rejilla.addWidget(self.password_label, 1, 1)
         rejilla.addWidget(self.recordar_chk, 2, 1, 1, 2)
         caja.addLayout(rejilla)
+        caja.addWidget(estilo.raya())
 
+        caja.addWidget(estilo.label("Contraseña del SAT", "preg"))
+        caja.addWidget(estilo.label(
+            "La que antes se llamaba CIEC. Con ella se descarga por el portal del SAT "
+            "cuando no hay e.firma (el captcha lo tecleas tú). Se guarda cifrada en "
+            "esta PC.", "nota", True))
+        self.ciec_estado = estilo.label("", "fuerte")
+        self.ciec_cambiar_btn = estilo.boton("Cambiar…")
+        self.ciec_borrar_btn = estilo.boton("Borrar")
+        caja.addLayout(estilo.fila(
+            self.ciec_estado, self.ciec_cambiar_btn, self.ciec_borrar_btn, None))
+        self.ciec_edit = QLineEdit()
+        self.ciec_edit.setEchoMode(QLineEdit.Password)
+        self.ciec_edit.setPlaceholderText("Contraseña del SAT")
+        self.ciec_edit.setFixedWidth(300)
+        self.ciec_ver_btn = estilo.boton("Mostrar", marcable=True)
+        caja.addLayout(estilo.fila(self.ciec_edit, self.ciec_ver_btn, None))
+        caja.addSpacing(6)
         self.consentimiento_chk = QCheckBox(TEXTO_CONSENTIMIENTO)
         caja.addWidget(self.consentimiento_chk)
         caja.addWidget(estilo.raya())
@@ -108,25 +141,6 @@ class ClienteForm(QWidget):
         caja.addWidget(estilo.label(
             "Apagado, solo tú recibes los avisos. Necesita la revisión diaria y tu "
             "cuenta de correo (botón Avisos en Clientes).", "nota", True))
-        caja.addWidget(estilo.raya())
-
-        caja.addLayout(estilo.fila(
-            estilo.label("Contraseña del SAT (CIEC)", "preg"),
-            estilo.label("opcional", "nota"), None))
-        caja.addWidget(estilo.label(
-            "No se usa para descargar. Se guarda cifrada en esta PC para funciones "
-            "que vienen después.", "nota", True))
-        self.ciec_estado = estilo.label("", "fuerte")
-        self.ciec_cambiar_btn = estilo.boton("Cambiar…")
-        self.ciec_borrar_btn = estilo.boton("Borrar")
-        caja.addLayout(estilo.fila(
-            self.ciec_estado, self.ciec_cambiar_btn, self.ciec_borrar_btn, None))
-        self.ciec_edit = QLineEdit()
-        self.ciec_edit.setEchoMode(QLineEdit.Password)
-        self.ciec_edit.setPlaceholderText("CIEC")
-        self.ciec_edit.setFixedWidth(300)
-        self.ciec_ver_btn = estilo.boton("Mostrar", marcable=True)
-        caja.addLayout(estilo.fila(self.ciec_edit, self.ciec_ver_btn, None))
         caja.addWidget(estilo.raya())
 
         self.error_label = estilo.label("", "", True)
@@ -178,6 +192,10 @@ class ClienteForm(QWidget):
         cliente = (datos.catalogo().obtener(rfc) if rfc else None) or {}
         self.titulo.setText("Editar cliente" if rfc else "Nuevo cliente")
         self._limpiar_secretos()
+        self.rfc_edit.setText(rfc)
+        self.rfc_edit.setReadOnly(bool(rfc))
+        self.nombre_edit.setText(cliente.get("nombre", ""))
+        self.nombre_edit.setReadOnly(False)
         self.cer_edit.setText("")
         self.key_edit.setText(cliente.get("key", ""))
         self.consentimiento_chk.setChecked(
@@ -185,7 +203,7 @@ class ClienteForm(QWidget):
         self.error_label.hide()
         self.quien_label.setText(rfc)
         estilo.pinta(self.vigencia_label, None, "")
-        self.ficha.setVisible(bool(rfc))
+        self.ficha.setVisible(False)       # sale al elegir el certificado
         if cliente.get("cer"):
             self._poner_cer(cliente["cer"])
 
@@ -254,6 +272,10 @@ class ClienteForm(QWidget):
         self.cer_edit.setText(ruta)
         self._cert = None
         self.ficha.setVisible(True)
+        if not self._rfc:
+            self.rfc_edit.clear()
+            self.rfc_edit.setReadOnly(False)
+            self.nombre_edit.setReadOnly(False)
         try:
             cert = ef.leer_certificado(ruta)
         except ef.ErrorEfirma as exc:
@@ -272,6 +294,10 @@ class ClienteForm(QWidget):
             estilo.pinta(self.vigencia_label, "mal", problema)
             return
         self._cert = cert
+        self.rfc_edit.setText(cert.rfc)
+        self.nombre_edit.setText(cert.nombre)
+        self.rfc_edit.setReadOnly(True)
+        self.nombre_edit.setReadOnly(True)
         vencida = cert.vencido()
         estilo.pinta(
             self.vigencia_label, "mal" if vencida else "ok",
@@ -314,13 +340,21 @@ class ClienteForm(QWidget):
     def _guardar(self, descargar):
         self.error_label.hide()
         cer, key = self.cer_edit.text(), self.key_edit.text()
-        rfc = self._cert.rfc if self._cert else self._rfc
+        rfc = (self._cert.rfc if self._cert
+               else self._rfc or self.rfc_edit.text().strip().upper())
         sin_efirma = not cer and not key
-        if sin_efirma and (not self._rfc or descargar):
-            return self._error("Elige el archivo .cer y el archivo .key.")
         if not sin_efirma and (not self._cert or not key):
             return self._error("Revisa el certificado y la llave de la e.firma.")
-        if not sin_efirma and not self.consentimiento_chk.isChecked():
+        if not vault.is_valid_rfc_folder(rfc):
+            return self._error("Escribe un RFC válido o elige el .cer.")
+        previo = datos.catalogo().obtener(rfc) or {}
+        if sin_efirma and not self._rfc and previo.get("cer"):
+            return self._error("Ese RFC ya está dado de alta: ábrelo desde Clientes.")
+        clave = bool(self.ciec_edit.text()) or (
+            not self._borrar_ciec and datos.credenciales().tiene(rfc, cred.CIEC))
+        if sin_efirma and not clave and (descargar or not self._rfc):
+            return self._error("Pon su e.firma o su contraseña del SAT.")
+        if (not sin_efirma or clave) and not self.consentimiento_chk.isChecked():
             return self._error("Marca la autorización del titular.")
         direccion, avisar = self.correo_edit.text().strip(), self.avisar_chk.isChecked()
         if avisar and "@" not in direccion:
@@ -336,7 +370,7 @@ class ClienteForm(QWidget):
                 firma = self._abrir(contrasena)
             except ef.ErrorEfirma as exc:
                 return self._error(str(exc))
-        if firma is None and (descargar or recordar):
+        if firma is None and not sin_efirma and (recordar or (descargar and not clave)):
             return self._error("Escribe la contraseña de la e.firma.")
 
         try:
@@ -352,13 +386,13 @@ class ClienteForm(QWidget):
             return self._error(str(exc))
 
         catalogo = datos.catalogo()
-        anterior = catalogo.obtener(rfc) or {}
         catalogo.guardar(
-            rfc, self._cert.nombre if self._cert else anterior.get("nombre", ""),
+            rfc, self._cert.nombre if self._cert else self.nombre_edit.text().strip(),
             cer, key, self._cert.vence if self._cert else "")
         Almacen().guardar_contacto(rfc, direccion, avisar)
-        if not sin_efirma:
+        if (not sin_efirma or clave) and self.consentimiento_chk.isChecked():
             datos.bitacora().registrar_consentimiento(rfc, TEXTO_CONSENTIMIENTO)
+        if not sin_efirma:
             settings.set_efirma(rfc, cer, key)
         settings.set_last_rfc(rfc)
         self._limpiar_secretos()

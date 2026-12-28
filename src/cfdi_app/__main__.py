@@ -4,6 +4,7 @@
 # programada de Windows).
 import sys
 
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QApplication
 
 from cfdi_app import log_setup
@@ -18,6 +19,8 @@ def main():
 
     from cfdi_app.ui.main_window import APP_TITLE, MainWindow
 
+    # Lo exige Qt para poder cargar despues el navegador del portal del SAT.
+    QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     window = MainWindow()

@@ -357,7 +357,7 @@ class MainWindow(QMainWindow):
     def on_cliente_para_descargar(self, rfc, firma):
         self._recargar_clientes_de_descarga()
         self.show_descarga_para(rfc)
-        if hasattr(self.descarga_page, "usar_efirma"):
+        if firma and hasattr(self.descarga_page, "usar_efirma"):
             self.descarga_page.usar_efirma(firma)
 
     @Slot(bool)
@@ -651,7 +651,8 @@ class MainWindow(QMainWindow):
         """Mover o cambiar la boveda: nunca mientras se procesa, se verifica,
         se muda o se estan archivando XML del SAT (F6)."""
         libre = not (self._state == AppState.PROCESSING or self._vault_move_busy
-                     or self._status_busy or self.descarga_page.ocupada)
+                     or self._status_busy or self.descarga_page.ocupada
+                     or getattr(self.descarga_page, "portal_activo", False))
         self.move_vault_action.setEnabled(libre)
         self.adopt_vault_action.setEnabled(libre)
 
