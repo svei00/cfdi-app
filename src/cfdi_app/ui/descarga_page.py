@@ -2,7 +2,7 @@
 
 Cada cliente va por su camino: con e.firma, por el Web Service; con solo la
 contraseña del SAT, por el portal (`portal_panel`, embebido aqui; el captcha lo
-escribe la persona). Varias e.firmas pueden quedar abiertas hasta cerrar la app. Lo que se pide se
+resuelve el modelo local y, si falla, se escribe a mano). Varias e.firmas pueden quedar abiertas hasta cerrar la app. Lo que se pide se
 anota primero en la bitácora (nada se pierde al cerrar) y un solo hilo lo manda
 y lo revisa, cliente por cliente; la página vuelve a mirar cada dos minutos.
 

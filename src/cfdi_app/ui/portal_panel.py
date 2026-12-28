@@ -1,9 +1,10 @@
 """El portal del SAT dentro de la app: descarga con la contraseña, sin e.firma.
 
-La app llena RFC y contraseña en la pagina de acceso del SAT; el captcha lo
-escribe la persona. Ya dentro, busca mes por mes, baja los XML que no esten en
-la boveda y los guarda. La sesion no se guarda en disco y la contraseña nunca
-se imprime ni se registra.
+La app llena RFC y contraseña en la pagina de acceso del SAT y resuelve el
+captcha con el modelo local (sat-captcha-solver). Si el modelo no puede o falla
+3 veces, pide escribir el captcha a mano. Ya dentro, busca mes por mes, baja
+los XML que no esten en la boveda y los guarda. La sesion no se guarda en disco
+y la contraseña nunca se imprime ni se registra.
 
 QtWebEngine se importa al cargar este modulo, por eso solo se importa cuando
 se va a usar (ver `__main__`).
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from cfdi_app import settings
 from cfdi_app.clientes import credenciales as cred
 from cfdi_app.clientes import datos
-from cfdi_app.sat_descarga import periodos
+from cfdi_app.sat_descarga import captcha, periodos
 from cfdi_app.sat_descarga.archivador import archivar_zip, indice_uuid
 from cfdi_app.ui import estilo
 
@@ -39,6 +40,7 @@ ORIGEN_ACCESO = "https://cfdiau.sat.gob.mx"
 PAGINAS = {"Recibidas": "ConsultaReceptor.aspx", "Emitidas": "ConsultaEmisor.aspx"}
 TOPE_POR_BUSQUEDA = 500
 FALLOS_SEGUIDOS = 3
+INTENTOS_CAPTCHA = 3
 
 # El portal es ASP.NET: cada filtro recarga solo un pedazo de la pantalla.
 _LIBRE = ("!window.Sys || !Sys.WebForms || !Sys.WebForms.PageRequestManager || "
@@ -123,6 +125,8 @@ class PanelPortal(QWidget):
         self.resultado = None
         self.activa = True          # falso al terminar o cerrar
         self._flujo = None
+        self._intentos_acceso = 0
+        self._esperas_captcha = 0
         self.aviso = estilo.label("", "fuerte", True)
         self.cerrar_btn = estilo.boton("Detener")
         self.cerrar_btn.clicked.connect(self.close)
@@ -166,29 +170,97 @@ class PanelPortal(QWidget):
             self._llenar_acceso()
 
     def _llenar_acceso(self):
-        """Solo en la pagina de acceso del SAT. El captcha lo escribes tu."""
+        """Pagina de acceso del SAT: llena RFC y contraseña y resuelve el captcha."""
         clave = datos.credenciales().leer(self.rfc, cred.CIEC)
         self.pagina.runJavaScript(
             """(() => {
-              const r = document.getElementById('rfc'), p = document.getElementById('password');
+              const r = document.getElementById('rfc') ||
+                        document.querySelector('input[name="Ecom_User_ID"]');
+              const p = document.getElementById('password') ||
+                        document.querySelector('input[name="Ecom_Password"]');
               if (r) r.value = %s;
               if (p && %s) p.value = %s;
               const c = document.getElementById('userCaptcha');
               if (c) { c.focus(); c.scrollIntoView({block: 'center'}); }
-              return !!c;
+              return !!(r || p || c || document.querySelector('#divCaptcha img'));
             })()""" % (json.dumps(self.rfc), json.dumps(bool(clave)), json.dumps(clave or "")),
-            0, lambda hay: self._pedir_captcha(hay, bool(clave)))
+            0, lambda hay: self._tras_credenciales(hay, bool(clave)))
 
-    def _pedir_captcha(self, hay_formulario, hay_clave):
+    def _tras_credenciales(self, hay_formulario, hay_clave):
+        if not self.activa or self._flujo is not None:
+            return
+        if not hay_formulario:
+            self._pedir_captcha(False, hay_clave)
+            return
+        if not hay_clave:
+            self._pedir_captcha(True, False)
+            return
+        if not captcha.disponible():
+            self._pedir_captcha(True, True, "No está el modelo del captcha.")
+            return
+        if self._intentos_acceso >= INTENTOS_CAPTCHA:
+            self._pedir_captcha(True, True, "El captcha automático no acertó.")
+            return
+        self._intentos_acceso += 1
+        self._esperas_captcha = 0
+        self._leer_captcha()
+
+    def _leer_captcha(self):
+        if not self.activa or self._flujo is not None:
+            return
+        self.decir(f"Resolviendo el captcha (intento {self._intentos_acceso} "
+                   f"de {INTENTOS_CAPTCHA})…")
+        self.pagina.runJavaScript(captcha.JS_LEER, 0, self._al_leer_captcha)
+
+    def _al_leer_captcha(self, crudo):
+        if not self.activa or self._flujo is not None:
+            return
+        try:
+            leido = json.loads(crudo or "{}")
+        except (TypeError, ValueError):
+            leido = {"error": "Respuesta inesperada al leer el captcha."}
+        if leido.get("error"):
+            texto = str(leido["error"])
+            if ("aún no carga" in texto or "No encontré" in texto) \
+                    and self._esperas_captcha < 10:
+                self._esperas_captcha += 1
+                QTimer.singleShot(300, self, self._leer_captcha)
+                return
+            self._pedir_captcha(True, True, texto)
+            return
+        try:
+            solucion = captcha.resolver_base64(leido.get("rgb", ""))
+        except Exception as exc:
+            self._pedir_captcha(True, True, f"No pude resolver el captcha ({exc}).")
+            return
+        self.pagina.runJavaScript(
+            captcha.JS_ESCRIBIR_Y_ENVIAR % json.dumps(solucion), 0, self._al_enviar_acceso)
+
+    def _al_enviar_acceso(self, resultado):
+        if not self.activa or self._flujo is not None:
+            return
+        if resultado == "ok":
+            self.decir("Captcha resuelto; enviando acceso…")
+        else:
+            self._pedir_captcha(
+                True, True,
+                f"Resolví el captcha pero no pude enviar el formulario ({resultado}).")
+
+    def _pedir_captcha(self, hay_formulario, hay_clave, motivo=""):
         if not self.activa or self._flujo is not None:
             return
         if not hay_formulario:
             self.decir("Esperando la pantalla de acceso del SAT… Si se queda en blanco, "
                        "el SAT no está respondiendo: detén e intenta en unos minutos.")
             return
+        if motivo:
+            self.pagina.runJavaScript(
+                "(() => { const c = document.getElementById('userCaptcha'); "
+                "if (c) { c.focus(); c.scrollIntoView({block: 'center'}); } })()")
         self.vista.setFocus()
         falta = "el captcha" if hay_clave else "la contraseña del SAT y el captcha"
-        self.decir(f"Escribe {falta} y pulsa Enter. Lo demás corre solo.")
+        prefijo = f"{motivo} " if motivo else ""
+        self.decir(f"{prefijo}Escribe {falta} y pulsa Enter. Lo demás corre solo.")
 
     # --- Los pasos, uno tras otro sin congelar la ventana ----------------------
     def _avanzar(self, valor):
