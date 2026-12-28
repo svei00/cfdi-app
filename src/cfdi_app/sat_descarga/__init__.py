@@ -11,4 +11,5 @@ Nada de aqui importa Qt, parsers ni reportes; la interfaz solo conoce
     solicitudes.py  bitacora SQLite: que se pidio y en que va
     archivador.py   guardar cada XML en la boveda sin sobrescribir ni duplicar
     servicio.py     une todo: pedir -> esperar -> bajar -> archivar
+    captcha.py      resuelve el CAPTCHA del portal CIEC con un modelo ONNX local
 """

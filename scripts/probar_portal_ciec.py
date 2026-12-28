@@ -4,8 +4,10 @@
     python scripts/probar_portal_ciec.py RFC 2026-11
 
 Abre el acceso del SAT en una ventana, llena RFC y CIEC (la guardada en
-Clientes) y ahi te detienes a escribir el captcha y pulsar Enviar. Lo demas va
-solo: busca mes por mes, baja los XML que no tengas y los guarda en la boveda.
+Clientes), resuelve el captcha con el modelo local de sat-captcha-solver y
+pulsa Enviar. Lo demas va solo: busca mes por mes, baja los XML que no tengas
+y los guarda en la boveda. Si el modelo no puede (o falla 3 veces), pide
+escribir el captcha a mano como antes.
 
 La sesion no se guarda en disco y la contraseña nunca se imprime ni se registra.
 Si un mes devuelve 500 o mas, lo busca dia por dia. Si se corta, correlo otra
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget  # noqa
 from cfdi_app import settings, vault  # noqa: E402
 from cfdi_app.clientes import credenciales as cred  # noqa: E402
 from cfdi_app.clientes import datos  # noqa: E402
+from cfdi_app.sat_descarga import captcha  # noqa: E402
 from cfdi_app.sat_descarga.archivador import archivar_zip, indice_uuid  # noqa: E402
 
 PORTAL = "https://portalcfdi.facturaelectronica.sat.gob.mx"
@@ -40,6 +43,65 @@ URL_ACCESO = "https://cfdiau.sat.gob.mx/nidp/wsfed/ep?id=SATUPCFDiCon&sid=0&opti
 PAGINAS = {"Recibidas": "ConsultaReceptor.aspx", "Emitidas": "ConsultaEmisor.aspx"}
 TOPE_POR_BUSQUEDA = 500
 FALLOS_SEGUIDOS = 3
+INTENTOS_CAPTCHA = 3
+
+# Igual que offscreen.js / content.js de sat-captcha-solver: se leen los pixeles
+# YA mostrados del CAPTCHA (data-URI; no se vuelve a pedir la URL) sobre fondo
+# blanco y a 160x60, y se entregan como RGB crudo en base64.
+_LEER_CAPTCHA = """(() => {
+  const img = document.querySelector('#divCaptcha img') ||
+              document.querySelector('img[id*="captcha" i], img[src*="captcha" i]');
+  if (!img) return JSON.stringify({error: 'No encontré la imagen del CAPTCHA.'});
+  if (!img.complete || !img.naturalWidth)
+    return JSON.stringify({error: 'La imagen del CAPTCHA aún no carga.'});
+  try {
+    const c = document.createElement('canvas');
+    c.width = 160; c.height = 60;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const out = new Uint8Array(c.width * c.height * 3);
+    for (let i = 0, p = 0; i < c.width * c.height; i++) {
+      out[p++] = d[i * 4]; out[p++] = d[i * 4 + 1]; out[p++] = d[i * 4 + 2];
+    }
+    let s = '';
+    for (let i = 0; i < out.length; i += 32768)
+      s += String.fromCharCode(...out.subarray(i, i + 32768));
+    return JSON.stringify({ok: true, rgb: btoa(s)});
+  } catch (e) {
+    return JSON.stringify({error: 'No pude leer los píxeles del CAPTCHA: ' + e.message});
+  }
+})()"""
+
+_ESCRIBIR_Y_ENVIAR = """(() => {
+  const texto = %s;
+  const c = document.getElementById('userCaptcha') ||
+            document.querySelector('input[name="userCaptcha"]');
+  if (!c) return 'falta el campo del CAPTCHA';
+  const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(c), 'value');
+  if (desc && desc.set) desc.set.call(c, texto); else c.value = texto;
+  c.dispatchEvent(new Event('input', {bubbles: true}));
+  c.dispatchEvent(new Event('change', {bubbles: true}));
+  c.focus();
+  const form = c.form;
+  const botones = [...(form || document).querySelectorAll(
+    'input[type=submit], button[type=submit], button:not([type]), ' +
+    'input[type=button], button[type=button]')];
+  let boton = null;
+  for (const b of botones) {
+    if (b.disabled || b.type === 'reset') continue;
+    const t = ((b.value || '') + ' ' + (b.textContent || '')).toLowerCase();
+    if (/enviar|acceder|iniciar|entrar|continuar|login/.test(t)) { boton = b; break; }
+  }
+  if (!boton) for (const b of botones) {
+    if (!b.disabled && b.type === 'submit') { boton = b; break; }
+  }
+  if (boton) { boton.click(); return 'ok'; }
+  if (form) { (form.requestSubmit ? form.requestSubmit() : form.submit()); return 'ok'; }
+  return 'falta el botón Enviar';
+})()"""
 
 # El portal es ASP.NET: cada filtro recarga solo un pedazo de la pantalla.
 _LIBRE = ("!window.Sys || !Sys.WebForms || !Sys.WebForms.PageRequestManager || "
@@ -113,6 +175,8 @@ class Prueba(QWidget):
         self.total = {"encontrados": 0, "guardados": 0, "existentes": 0}
         self.resultado = None
         self._flujo = None
+        self._intentos_acceso = 0
+        self._esperas_captcha = 0
         periodo = f"{anio}" if len(self.meses) > 1 else f"{anio}-{self.meses[0]:02d}"
         self.setWindowTitle(f"Prueba CIEC · {rfc} · {tipo} {periodo}")
         self.resize(1100, 760)
@@ -142,25 +206,89 @@ class Prueba(QWidget):
         if self._flujo is not None or self.resultado is not None:
             return
         donde = self._donde()
+        host = urlsplit(self.pagina.url().toString()).netloc.lower()
         if donde == PORTAL:
             self._flujo = self._pasos()
             self._avanzar(None)
-        elif donde == "{0.scheme}://{0.netloc}".format(urlsplit(URL_ACCESO)):
+        elif host.endswith("sat.gob.mx"):
             self._llenar_acceso()
 
     def _llenar_acceso(self):
-        """Solo en la pagina de acceso del SAT. El captcha lo escribes tu."""
+        """Pagina de acceso del SAT: llena RFC y CIEC y resuelve el CAPTCHA."""
         ciec = datos.credenciales().leer(self.rfc, cred.CIEC)
         self.pagina.runJavaScript(
             """(() => {
-              const r = document.getElementById('rfc'), p = document.getElementById('password');
+              const r = document.getElementById('rfc') ||
+                        document.querySelector('input[name="Ecom_User_ID"]');
+              const p = document.getElementById('password') ||
+                        document.querySelector('input[name="Ecom_Password"]');
               if (r) r.value = %s;
               if (p && %s) p.value = %s;
               const c = document.getElementById('userCaptcha');
-              if (c) c.focus();
-            })()""" % (json.dumps(self.rfc), json.dumps(bool(ciec)), json.dumps(ciec or "")))
-        falta = "el captcha" if ciec else "la CIEC (no hay una guardada) y el captcha"
-        self.decir(f"Escribe {falta} y pulsa Enviar. Lo demás corre solo.")
+              return !!(r || p || c || document.querySelector('#divCaptcha img'));
+            })()""" % (json.dumps(self.rfc), json.dumps(bool(ciec)), json.dumps(ciec or "")),
+            self._tras_credenciales)
+
+    def _tras_credenciales(self, hay_formulario):
+        if self._flujo is not None or self.resultado is not None:
+            return
+        if not hay_formulario:
+            return              # pagina intermedia: el siguiente loadFinished lo reintenta
+        if not datos.credenciales().tiene(self.rfc, cred.CIEC):
+            self._pedir_captcha_manual("No hay CIEC guardada de este RFC.")
+            return
+        if not captcha.disponible():
+            self._pedir_captcha_manual("No está el modelo del captcha.")
+            return
+        if self._intentos_acceso >= INTENTOS_CAPTCHA:
+            self._pedir_captcha_manual("El captcha automático no acertó.")
+            return
+        self._intentos_acceso += 1
+        self._esperas_captcha = 0
+        self._leer_captcha()
+
+    def _leer_captcha(self):
+        if self._flujo is not None or self.resultado is not None:
+            return
+        self.decir(f"Resolviendo el captcha (intento {self._intentos_acceso} "
+                   f"de {INTENTOS_CAPTCHA})…")
+        self.pagina.runJavaScript(_LEER_CAPTCHA, self._al_leer_captcha)
+
+    def _al_leer_captcha(self, crudo):
+        if self._flujo is not None or self.resultado is not None:
+            return
+        try:
+            leido = json.loads(crudo or "{}")
+        except (TypeError, ValueError):
+            leido = {"error": "Respuesta inesperada al leer el captcha."}
+        if leido.get("error"):
+            texto = str(leido["error"])
+            if ("aún no carga" in texto or "No encontré" in texto) \
+                    and self._esperas_captcha < 10:
+                self._esperas_captcha += 1
+                QTimer.singleShot(300, self._leer_captcha)
+                return
+            self._pedir_captcha_manual(texto)
+            return
+        try:
+            solucion = captcha.resolver_base64(leido.get("rgb", ""))
+        except Exception as exc:
+            self._pedir_captcha_manual(f"No pude resolver el captcha ({exc}).")
+            return
+        self.pagina.runJavaScript(
+            _ESCRIBIR_Y_ENVIAR % json.dumps(solucion), self._al_enviar_acceso)
+
+    def _al_enviar_acceso(self, resultado):
+        if resultado == "ok":
+            self.decir("Captcha resuelto; enviando acceso…")
+        else:
+            self._pedir_captcha_manual(
+                f"Resolví el captcha pero no pude enviar el formulario ({resultado}).")
+
+    def _pedir_captcha_manual(self, motivo):
+        self.pagina.runJavaScript(
+            "(() => { const c = document.getElementById('userCaptcha'); if (c) c.focus(); })()")
+        self.decir(f"{motivo} Escribe el captcha y pulsa Enviar. Lo demás corre solo.")
 
     # --- Los pasos, uno tras otro sin congelar la ventana ----------------------
     def _avanzar(self, valor):

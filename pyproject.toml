@@ -12,7 +12,13 @@ dependencies = [
     "openpyxl>=3.1",
     "PySide6>=6.8",
     "cryptography>=43",
+    # CAPTCHA del portal CIEC: modelo ONNX local (sat-captcha-solver).
+    "numpy>=1.26",
+    "onnxruntime>=1.19",
 ]
+
+[tool.setuptools.package-data]
+"cfdi_app.sat_descarga" = ["modelos/*.onnx"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
