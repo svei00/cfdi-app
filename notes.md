@@ -52,3 +52,13 @@ código anterior y con el corregido sobre los mismos XML. El informe tiene datos
 clientes y por eso queda fuera del repo, junto a los libros.
 
 Pendiente: documento de cierre de las fases.
+
+## 2026-12-31 — Revisión de los lectores contra el Anexo 20
+
+Solo revisión y diseño, sin cambios de código. Hallazgos y diseño del Excel en
+`docs/audit-anexo20-2027.md`; el aviso para las otras apps, en
+`docs/prompt-apps-relacionadas-export.md` (no usarlo hasta que el cambio exista).
+
+Pendiente de decidir: construir el diseño (hojas nuevas) y marcar las notas de
+crédito que amparan varias facturas. Hoy solo se lee la primera: la anual resta
+hasta lo que se deduce de esa factura y el resto se pierde sin aviso.
