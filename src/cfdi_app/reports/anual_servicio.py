@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from cfdi_app import core, sat_status, settings, vault
 from cfdi_app.reports import (anual_datos, anual_entradas, anual_motor,
-                              anual_pendientes)
+                              anual_parametros, anual_pendientes)
 
 logger = logging.getLogger(__name__)
 
@@ -129,9 +129,12 @@ def generar(rfc, ejercicio, destino, incluir_anual=True, vault_root=None,
 
     if incluir_anual:
         from cfdi_app.exporters.anual_exporter import PaqueteAnual
-        datos = anual_datos.preparar(
-            result.all_parsed_data, rfc, ejercicio, hoy,
-            parsed_anterior=previo.all_parsed_data)
+        try:
+            datos = anual_datos.preparar(
+                result.all_parsed_data, rfc, ejercicio, hoy,
+                parsed_anterior=previo.all_parsed_data)
+        except anual_parametros.ParametroNoPublicado as error:
+            return ResultadoGeneracion(False, mensaje=error.args[0])
         anterior = anual_entradas.cargar(rfc, ejercicio - 1)
         paquete = PaqueteAnual(datos, entradas, {
             "escalares": anterior.escalares, "tablas": anterior.tablas})

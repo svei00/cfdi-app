@@ -26,5 +26,23 @@ Cuidados conocidos:
 - Una nota de crédito ligada a una factura deducida en un año anterior no resta
   nada; aparece como excluida en Anual Datos y hay que revisarla a mano.
 
-Pendiente: Fase 2 (parámetros 2027) y Fase 3 (reporte de solo lectura sobre los
-libros ya generados).
+## 2026-12-31 — Declaración anual, Fase 2: parámetros por ejercicio
+
+Estado: pruebas en verde (805); el caso real de 2025 sale igual que al cerrar la
+Fase 1 y el libro no tiene errores de fórmula. Decisiones: ROADMAP D91 a D93.
+
+| # | Qué se hizo | Por qué | Si falla, revisar |
+|---|---|---|---|
+| 1 | Tasa de retención de intereses por ejercicio (`anual_reglas`) | Solo existía la de 2026 | El art. de la Ley de Ingresos de ese año |
+| 2 | El control de esa retención solo compara si hay saldo capturado | Sin saldo esperaba cero y marcaba "Revisar" | `an_TasaRetInt` en Anual Parámetros |
+| 3 | Colegiaturas citan el art. 1.10 (antes 1.8) | El 1.8 da el estímulo; los topes están en el 1.10 | `leyes-mx/decretos/beneficios-fiscales-2013` |
+| 4 | La regla de presentación depende del ejercicio | Decía que la miscelánea 2027 no existía | Al salir la RMF 2028, agregarla en `MISCELANEAS` |
+| 5 | `reports/anual_subsidio.py` y su bloque en Anual Parámetros | El subsidio cambia en enero y en febrero | Al salir el decreto de un año nuevo, agregarlo en `DECRETOS` |
+| 6 | Sin UMA del ejercicio se detiene y dice qué falta | Decía que faltaba la tarifa | `leyes-mx/series/uma.csv` |
+| 7 | PT cita la regla del complemento de pago de 2026 y de 2027 | Cambió de número | `exporters/pt_exporter.py`, regla R7 |
+
+Fuera de alcance (no se construyeron módulos nuevos): lo demás de la reforma
+2027, en especial RESICO y personas morales. Los exentos de enero se siguen
+midiendo con la UMA de febrero (simplificación que ya existía).
+
+Pendiente: Fase 3 (reporte de solo lectura sobre los libros ya generados).

@@ -8,7 +8,8 @@ ancla (anual_fuentes). Asi, si la ley cambia la frase, el libro lo avisa en
 vez de seguir usando un numero viejo.
 
 Las UNICAS cifras escritas aqui son las de `MANUALES`, porque leyes-mx no
-tiene el texto de origen (decreto de colegiaturas y LIF art. 24).
+las ancla (decreto de colegiaturas y la tasa de retencion de cada LIF).
+Lo que cambia con el año va por ejercicio: aqui y en anual_subsidio.
 """
 from dataclasses import dataclass
 
@@ -27,6 +28,10 @@ _URL_CPEUM = "https://www.diputados.gob.mx/LeyesBiblio/pdf/CPEUM.pdf"
 _URL_UMA = "https://sidof.segob.gob.mx/notas/docFuente/5468187"
 _URL_COL = "https://dof.gob.mx/nota_detalle_popup.php?codigo=5328028"
 _URL_LIF = "https://dof.gob.mx/nota_detalle_popup.php?codigo=5772357"
+_URL_LIF_2025 = ("https://dof.gob.mx/nota_detalle.php?codigo=5745785"
+                 "&fecha=19/12/2024")
+_URL_LIF_2027 = ("https://dof.gob.mx/nota_detalle.php?codigo=5803757"
+                 "&fecha=13/11/2026")
 _URL_DEDUC = "https://sat.gob.mx/minisitio/DeduccionesPersonales/index.html"
 
 ARCHIVO_LISR = "leyes/LISR.md"
@@ -289,11 +294,6 @@ REGLAS = (
           nota="La ley limita por año de calendario y no es clara."),
 
     # --- Sin verificar ------------------------------------------------------
-    Regla("V_RMF2027", "Reglas de la declaración de abril",
-          "La miscelánea que rija la declaración aún no se publica.", "RMF",
-          "2027", estatus=SIN_VERIFICAR, url=_URL_DEDUC,
-          nota="Revisar devolución automática, parcialidades y PPR antes de "
-               "presentar."),
     Regla("V_PPR_CORTE", "Fecha de corte de cada institución",
           "Cada institución fija hasta cuándo recibe aportaciones del año.",
           "Contrato", "PPR", estatus=SIN_VERIFICAR,
@@ -329,7 +329,15 @@ class Manual:
 def _colegiatura(clave, nivel, valor):
     return Manual(clave, f"Colegiatura: {nivel}",
                   f"Tope anual por alumno de {nivel}.", valor, "pesos",
-                  "Decreto 26-12-2013", "1.8", _URL_COL)
+                  "Decreto 26-12-2013", "1.10", _URL_COL)
+
+
+def _retencion(ejercicio, tasa, articulo, url):
+    """Cada Ley de Ingresos fija su propia tasa: una cifra por ejercicio."""
+    return Manual(f"TASA_RET_INT_{ejercicio}", "Retención sobre intereses",
+                  "Tasa anual de retención sobre el capital que genera "
+                  "intereses.", tasa, "tasa", f"LIF {ejercicio}", articulo,
+                  url, ejercicios=(ejercicio,))
 
 
 MANUALES = (
@@ -338,9 +346,9 @@ MANUALES = (
     _colegiatura("COL_SECUNDARIA", "secundaria", 19900.00),
     _colegiatura("COL_TECNICO", "profesional técnico", 17100.00),
     _colegiatura("COL_BACHILLERATO", "bachillerato", 24500.00),
-    Manual("TASA_RET_INT", "Retención sobre intereses",
-           "Tasa anual de retención sobre el capital que genera intereses.",
-           0.009, "tasa", "LIF 2026", "24", _URL_LIF, ejercicios=(2026,)),
+    _retencion(2025, 0.005, "21", _URL_LIF_2025),
+    _retencion(2026, 0.009, "24", _URL_LIF),
+    _retencion(2027, 0.0068, "24", _URL_LIF_2027),
 )
 
 # Claves SAT de TipoPercepcion -> grupo de exencion.
@@ -363,6 +371,38 @@ NOMBRES_GRUPO = {
     "PS": "Previsión social (vales y similares)",
     "LIB": "Exentos sin tope (reembolsos, seguros)", "OT": "Otros conceptos",
 }
+
+# --- Reglas que cambian con el ejercicio ------------------------------------
+# El impuesto se calcula con las reglas del ejercicio; la PRESENTACION (en
+# abril del año siguiente) sigue la miscelanea de ese año siguiente.
+MISCELANEAS = {
+    2026: "https://dof.gob.mx/nota_detalle.php?codigo=5777217&fecha=28/12/2025",
+    2027: "https://dof.gob.mx/nota_detalle.php?codigo=5809324&fecha=29/12/2026",
+}
+
+
+def regla_tramite(ejercicio):
+    """Con que miscelanea se presenta la declaracion de `ejercicio`."""
+    anio = ejercicio + 1
+    url = MISCELANEAS.get(anio)
+    if url is None:
+        return Regla("RMF_TRAMITE", "Reglas para presentar la declaración",
+                     f"La miscelánea {anio} aún no se publica.", "RMF",
+                     str(anio), estatus=SIN_VERIFICAR, url=_URL_DEDUC,
+                     nota="Revisar devolución automática, parcialidades y PPR "
+                          "antes de presentar.")
+    return Regla("RMF_TRAMITE", "Reglas para presentar la declaración",
+                 f"El impuesto se calcula con las reglas de {ejercicio}; la "
+                 f"presentación sigue la RMF {anio}.", "RMF", str(anio),
+                 url=url,
+                 nota="Saldos a favor: regla 2.3.2. Pago en parcialidades: "
+                      "regla 3.17.3.")
+
+
+def reglas_del(ejercicio):
+    """Las reglas fijas mas las que dependen del ejercicio."""
+    return REGLAS + (regla_tramite(ejercicio),)
+
 
 POR_CLAVE = {r.clave: r for r in REGLAS}
 MANUAL_POR_CLAVE = {m.clave: m for m in MANUALES}

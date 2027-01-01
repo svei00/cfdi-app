@@ -519,6 +519,20 @@ el botón "Guardar Excel…" lo use después; poner refs a None en el slot de
 > **D90** (controles). "Sin avisos" solo sale si no queda nada por decidir, y un
 > control exige que todo CFDI de Invoices termine deducido, excluido con motivo o
 > en "Revisar" (tabla `tblAnDestino` en Anual Datos).
+>
+> **D91** (2026-12-31, anual: parámetros por ejercicio). El impuesto se calcula
+> con las reglas del ejercicio; la presentación sigue la miscelánea del año
+> siguiente (`anual_reglas.regla_tramite`). Cada Ley de Ingresos tiene su tasa de
+> retención de intereses (2025 0.50 %, 2026 0.90 %, 2027 0.68 %).
+>
+> **D92** (cifra sin publicar). Sin UMA del ejercicio no se calcula y el mensaje
+> lo dice: nunca se usa en silencio la del año anterior.
+>
+> **D93** (subsidio por fecha de vigencia, `reports/anual_subsidio.py`). Enero y
+> febrero en adelante tienen porcentajes distintos. Es referencia: la anual usa
+> lo que dicen los CFDI. En la proyección de pagos pendientes la retención sigue
+> sin restar subsidio; el saldo anual no cambia, porque retención más subsidio
+> es la misma tarifa.
 
 ## 8. Instrucciones para modelos constructores (de cualquier fase)
 

@@ -48,7 +48,8 @@ _FUNDAMENTOS = [
     ("R7", "Un CFDI PPD se considera pagado solo con su Complemento de Pago "
            "(REP); el mes lo da la FechaPago del REP. El REP se emite a más "
            "tardar el 5o día natural del mes siguiente al pago.",
-     "CFF art. 29-A; RMF 2026 regla 2.7.1.32 (DOF 28-12-2025)"),
+     "CFF art. 29-A; pagos de 2026: RMF 2026 regla 2.7.1.32 (DOF "
+     "28-12-2025); pagos de 2027: RMF 2027 regla 2.7.1.31 (DOF 29-12-2026)"),
     ("R8", "Combustible se identifica por concepto vía ClaveProdServ de la "
            "familia 1510.", "Catálogo c_ClaveProdServ, familia 1510"),
     ("XAXX", "CFDI expedido al RFC genérico XAXX010101000 (público en general): "

@@ -8,7 +8,7 @@ Ninguna cifra fiscal se escribe en este archivo.
 import datetime as _dt
 from dataclasses import dataclass, field
 
-from cfdi_app.reports import anual_fuentes, anual_reglas
+from cfdi_app.reports import anual_fuentes, anual_reglas, anual_subsidio
 from cfdi_app.reports.anual_fuentes import FuenteError
 
 ORIGEN_VIVO = "leyes-mx"
@@ -42,6 +42,10 @@ _TOPES = {
     "pDeclara": ("DECLARA_400", "pesos"),
     "pInforma": ("INFORMA_500", "pesos"),
 }
+
+
+class ParametroNoPublicado(KeyError):
+    """Falta una cifra del ejercicio: se detiene el calculo, no se inventa."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,7 @@ class Parametros:
     textos: tuple = ()
     decretos: tuple = ()
     origenes: dict = field(default_factory=dict)  # "uma" -> origen
+    subsidio: object = None     # anual_subsidio.Decreto del ejercicio
 
     def v(self, clave):
         return self.topes[clave].valor
@@ -166,8 +171,14 @@ def obtener(ejercicio, raiz=None, hoy=None):
         else:
             datos[clave] = anio_copia.get(clave)
             origenes[clave] = ORIGEN_COPIA
-    if not datos["tarifas"] or not datos["uma"]:
-        raise KeyError(f"Todavía no hay tarifa de ISR de {ejercicio}.")
+    if not datos["tarifas"]:
+        raise ParametroNoPublicado(
+            f"Todavía no hay tarifa de ISR de {ejercicio}.")
+    if not datos["uma"]:
+        raise ParametroNoPublicado(
+            f"Falta la UMA de {ejercicio} (INEGI la publica en enero y rige "
+            f"desde febrero). Sin ella no se calcula {ejercicio}: no se usa la "
+            "del año anterior.")
     if carpeta:
         for error in errores:
             avisos.append(f"{error}. Se usa la copia incluida para ese dato.")
@@ -178,7 +189,7 @@ def obtener(ejercicio, raiz=None, hoy=None):
                           "la copia incluida; se usa la de leyes-mx.")
 
     reglas = {}
-    for regla in anual_reglas.REGLAS:
+    for regla in anual_reglas.reglas_del(ejercicio):
         guardada = copia["reglas"].get(regla.clave)
         if regla.clave in reglas_vivas:
             hallazgo = dict(reglas_vivas[regla.clave], origen=ORIGEN_VIVO,
@@ -209,7 +220,8 @@ def obtener(ejercicio, raiz=None, hoy=None):
     for manual in anual_reglas.MANUALES:
         if manual.ejercicios and ejercicio not in manual.ejercicios:
             continue
-        clave = "TasaRetInt" if manual.clave == "TASA_RET_INT" else manual.clave
+        clave = ("TasaRetInt" if manual.clave.startswith("TASA_RET_INT")
+                 else manual.clave)
         topes[clave] = Valor(manual.valor, manual.unidad, manual.clave, "",
                              manual.url, ORIGEN_MANUAL, manual.estatus)
     niveles = tuple(
@@ -261,4 +273,5 @@ def obtener(ejercicio, raiz=None, hoy=None):
         tarifas_meta={p: (d.get("publicado", ""), d.get("url", ""))
                       for p, d in datos["tarifas"].items()},
         reglas=reglas, textos=tuple(textos), decretos=tuple(decretos),
-        origenes=origenes)
+        origenes=origenes,
+        subsidio=anual_subsidio.DECRETOS.get(ejercicio))

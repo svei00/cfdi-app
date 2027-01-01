@@ -202,7 +202,7 @@ class _Escritor:
                     "Por qué / alternativa", "Dónde se usa")
         est.encabezado(ws, 9, cabecera)
         fila = 10
-        for regla in anual_reglas.REGLAS:
+        for regla in anual_reglas.reglas_del(self.datos.ejercicio):
             hallazgo = self.par.reglas.get(regla.clave, {})
             estatus = hallazgo.get("estatus") or regla.estatus
             donde = (f"{hallazgo['archivo']}, línea {hallazgo['linea']}"
@@ -452,6 +452,9 @@ class _Escritor:
             ws[f"A{fila}"].alignment = Alignment(wrap_text=True, vertical="top")
             ws.row_dimensions[fila].height = 36
             est.celda(ws, f"B{fila}", par.salario_minimo["diario"], est.DINERO)
+        if par.subsidio:
+            fila += 1
+            fila = anual_exporter_pendientes.bloque_subsidio(self, ws, fila)
         if par.recargos:
             fila += 1
             est.celda(ws, f"A{fila}", "Recargo mensual por mora "
@@ -1425,6 +1428,9 @@ class _Escritor:
                 f"N({capturas}B{i})*IF({capturas}C{i}=\"\",365,{capturas}C{i})"
                 for i in range(ini, fin + 1))
             esperado = f"=({dias})/365*an_TasaRetInt"
+            # Sin saldo capturado no hay contra que comparar.
+            capital = f"SUM({capturas}B{ini}:B{fin})"
+            esperado = f"=IF({capital}=0,an_IntISR,{esperado[1:]})"
             controles.append(("Retención de intereses contra la esperada (±15 %)",
                               "=an_IntISR", esperado, "15%"))
         controles.append(("Pagos por separación (falta cálculo del art. 95)",
@@ -1859,7 +1865,7 @@ class _Escritor:
 
         # En que se basa
         est.etiqueta(ws, "A55", "En qué se basa")
-        razonadas = sum(1 for r in anual_reglas.REGLAS
+        razonadas = sum(1 for r in anual_reglas.reglas_del(self.datos.ejercicio)
                         if r.estatus != anual_reglas.VERIFICADO)
         bases = (
             f'="Recibos de nómina timbrados en {anio}: "&COUNTIFS('

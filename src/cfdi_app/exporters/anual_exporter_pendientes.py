@@ -3,10 +3,12 @@
 Cada funcion recibe el _Escritor de anual_exporter y escribe un bloque con
 formulas, para que el libro siga calculando solo cuando alguien contesta.
 """
+import datetime as _dt
+
 from openpyxl.styles import Alignment
 
 from cfdi_app.exporters import estilo_marca as est
-from cfdi_app.reports import anual_otros999
+from cfdi_app.reports import anual_otros999, anual_subsidio
 
 ENC_999 = ("Patrón", "Concepto", "Importe", "Propuesta", "¿Acumulable?",
            "Cuánto empeora tu saldo si se acumula", "Llave", "Por qué")
@@ -144,6 +146,31 @@ def formula_nota_ligada(f, nota, filas_tabla):
     disponible = "+".join(anteriores) or "0"
     return (f'=IF(P{f}="Cancelado",0,IF(L{f}<>"",L{f},IF(J{f}="No",0,'
             f"-MIN(ABS(F{f}),MAX(0,{disponible})))))")
+
+
+# --- Anual Parametros -------------------------------------------------------
+def bloque_subsidio(escritor, ws, fila):
+    """Subsidio del ejercicio por fecha de vigencia. Solo referencia: el
+    calculo anual usa lo que dicen los CFDI. Devuelve la ultima fila."""
+    par, anio = escritor.par, escritor.datos.ejercicio
+    decreto = par.subsidio
+    previa = (par.uma_previa or {}).get("diaria")
+    est.celda(ws, f"A{fila}", "Subsidio para el empleo (Decreto, DOF "
+              f"{decreto.publicado}, art. Segundo). Verificado")
+    for texto, fecha, uma in (
+            ("Enero (con la UMA anterior)", _dt.date(anio, 1, 1), previa),
+            ("Febrero a diciembre", _dt.date(anio, 2, 1), par.uma_diaria)):
+        fila += 1
+        monto = anual_subsidio.subsidio_mensual(fecha, uma)
+        pct = anual_subsidio.porcentaje(fecha)
+        est.celda(ws, f"A{fila}", f"{texto}: {pct:.2%} de la UMA mensual")
+        est.celda(ws, f"B{fila}", "Falta la UMA" if monto is None else monto,
+                  est.DINERO)
+    fila += 1
+    est.celda(ws, f"A{fila}", "Ingreso mensual máximo con derecho a subsidio")
+    est.celda(ws, f"B{fila}", decreto.ingreso_tope, est.DINERO)
+    est.celda(ws, f"C{fila}", decreto.url)
+    return fila
 
 
 # --- Anual Datos ------------------------------------------------------------
