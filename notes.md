@@ -45,4 +45,10 @@ Fuera de alcance (no se construyeron módulos nuevos): lo demás de la reforma
 2027, en especial RESICO y personas morales. Los exentos de enero se siguen
 midiendo con la UMA de febrero (simplificación que ya existía).
 
-Pendiente: Fase 3 (reporte de solo lectura sobre los libros ya generados).
+## 2026-12-31 — Declaración anual, Fase 3: revisión de libros ya emitidos
+
+Reporte de solo lectura, sin cambios de código. Se compararon los libros con el
+código anterior y con el corregido sobre los mismos XML. El informe tiene datos de
+clientes y por eso queda fuera del repo, junto a los libros.
+
+Pendiente: documento de cierre de las fases.
