@@ -14,7 +14,8 @@ import os
 from dataclasses import dataclass, field
 
 from cfdi_app import core, sat_status, settings, vault
-from cfdi_app.reports import anual_datos, anual_entradas, anual_motor
+from cfdi_app.reports import (anual_datos, anual_entradas, anual_motor,
+                              anual_pendientes)
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,7 @@ def generar(rfc, ejercicio, destino, incluir_anual=True, vault_root=None,
         paquete = PaqueteAnual(datos, entradas, {
             "escalares": anterior.escalares, "tablas": anterior.tablas})
         resumen = _resultado_en_palabras(datos, entradas)
-        avisos = list(datos.avisos)
+        avisos = list(datos.avisos) + anual_pendientes.avisos(datos, entradas)
 
     try:
         core.export_report(result, destino, rfc_sujeto=rfc, tipo_lote=_TIPO,

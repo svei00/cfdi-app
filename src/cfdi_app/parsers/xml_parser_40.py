@@ -396,15 +396,19 @@ def _extract_nomina_detalle(root, namespaces):
         for d in root.findall(".//nomina12:Deduccion", namespaces)
     ]
 
-    otros_pagos = [
-        {
+    # SubsidioCausado no va en el Importe del OtroPago 002: vive en un nodo hijo.
+    # La declaracion anual lo acredita contra el impuesto del ejercicio.
+    otros_pagos = []
+    for o in root.findall(".//nomina12:OtroPago", namespaces):
+        subsidio = o.find("nomina12:SubsidioAlEmpleo", namespaces)
+        otros_pagos.append({
             "TipoOtroPago": o.get("TipoOtroPago", "").strip(),
             "Clave": o.get("Clave", "").strip(),
             "Concepto": o.get("Concepto", "").strip(),
             "Importe": o.get("Importe", "").strip(),
-        }
-        for o in root.findall(".//nomina12:OtroPago", namespaces)
-    ]
+            "SubsidioCausado": ("" if subsidio is None else
+                                subsidio.get("SubsidioCausado", "").strip()),
+        })
 
     incapacidades = [
         {

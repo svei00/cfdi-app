@@ -498,6 +498,27 @@ el botón "Guardar Excel…" lo use después; poner refs a None en el slot de
 >
 > **D80–D85** (2026-12-22, avisos de vencimiento de la e.firma) están definidas
 > en `docs/avisos-efirma.md`.
+>
+> **D86** (2026-12-31, anual: seguro de gastos médicos). Se clasifica por
+> concepto, no por factura: solo la prima con su IVA. Recargos y derechos se
+> excluyen (lectura razonada: LISR 151-VI habla de primas). Si la factura trae un
+> solo concepto o uno desconocido, queda "Revisar". Pagada a medias, entra en
+> proporción (`reports/anual_gmm.py`).
+>
+> **D87** (notas de crédito). Con factura relacionada restan hasta lo que de ella
+> se deduce, sin dejarla en negativo. Sin relación quedan "Revisar" con su efecto
+> en el saldo; nunca desaparecen. PT-Recibidas las lista todas y avisa cuáles no
+> se restaron (sus totales no cambian para las sueltas).
+>
+> **D88** (otros pagos clave 999). Nada se acumula solo: se elige "Acumulable" o
+> "No acumulable" en Anual Capturas. Ajustes menores a $1 se excluyen.
+>
+> **D89** (subsidio para el empleo). Sale de `SubsidioCausado` de los recibos; una
+> captura propia lo sustituye. Se acredita sin exceder el impuesto del ejercicio.
+>
+> **D90** (controles). "Sin avisos" solo sale si no queda nada por decidir, y un
+> control exige que todo CFDI de Invoices termine deducido, excluido con motivo o
+> en "Revisar" (tabla `tblAnDestino` en Anual Datos).
 
 ## 8. Instrucciones para modelos constructores (de cualquier fase)
 

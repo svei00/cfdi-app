@@ -13,10 +13,13 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from cfdi_app.reports import anual_reglas
+from cfdi_app.reports import anual_gmm, anual_reglas
 from cfdi_app.reports.pt_recibidas import _a_mxn, _codigo, _num, esta_cancelado
 
 USOS_PERSONALES = tuple(f"D{n:02d}" for n in range(1, 11))
+RUBRO_POR_USO = {"D01": "MED", "D02": "DIS", "D03": "FUN", "D04": "DON",
+                 "D05": "HIP", "D06": "PPR", "D07": "GMM", "D08": "TRA",
+                 "D09": "E185", "D10": "COL"}
 _FORMAS_BANCARIAS = ("02", "03", "04", "28", "29")
 _RUBROS_SIN_EFECTIVO = ("MED", "LEN", "DIS", "TRA", "COL")
 _CLAVE_AMBULANCIA = "92101902"
@@ -46,6 +49,9 @@ class FilaDeduccion:
     curp: str = ""
     llave: str = ""
     aviso: str = ""
+    fraccion: float = 1.0       # parte de lo pagado que si se puede deducir
+    gmm: object = None          # anual_gmm.Desglose, solo seguro medico
+    relacionado: str = ""       # nota de credito: UUID de la factura que corrige
 
 
 @dataclass
@@ -113,9 +119,7 @@ def _proponer(cfdi, forma, pagos_anio, ctx, iedu):
     uuid = str(cfdi.get("UUID", "")).strip().upper()
     lentes = [_es_lente(c, texto) for c in claves] or [_es_lente("", texto)]
 
-    rubro = {"D01": "MED", "D02": "DIS", "D03": "FUN", "D04": "DON",
-             "D05": "HIP", "D06": "PPR", "D07": "GMM", "D08": "TRA",
-             "D09": "E185", "D10": "COL"}.get(uso, "")
+    rubro = RUBRO_POR_USO.get(uso, "")
     if not rubro:
         if _TEXTO_GMM.search(texto):
             rubro = "GMM"
@@ -195,6 +199,14 @@ def _proponer(cfdi, forma, pagos_anio, ctx, iedu):
                 "Seguro escolar, credencial o accidentes: no es de gastos "
                 "médicos", "GMM")
         if _TEXTO_GMM.search(texto) or "SALUD" in texto:
+            desglose = anual_gmm.desglosar(cfdi, normalizar)
+            if not desglose.seguro:
+                return rubro, "Revisar", _con_cita(
+                    desglose.motivo_revisar, "J_GMM_CONCEPTO")
+            if desglose.excluido:
+                return rubro, "Sí", _con_cita(
+                    "Solo la prima con su IVA; se excluyen recargos y derechos",
+                    "J_GMM_CONCEPTO")
             return rubro, "Sí", _con_cita("Prima de gastos médicos", "GMM")
         return rubro, "Revisar", _con_cita(
             "Confirma que sea un seguro de gastos médicos", "GMM")
@@ -282,9 +294,30 @@ def clasificar(cfdi, ctx, es_nota_credito=False):
                                          _iedu_de(cfdi))
     if es_nota_credito:
         motivo = "Nota de crédito: resta. " + motivo
+    desglose, fraccion = None, 1.0
+    if rubro == "GMM" and not es_nota_credito:
+        desglose = anual_gmm.desglosar(cfdi, normalizar)
+        fraccion = desglose.fraccion
     return [FilaDeduccion(clave=uuid, pagado=pagado, rubro=rubro,
                           propuesta=propuesta, motivo=motivo, curp=curp,
-                          pagado_tipo=tipo, **base)]
+                          pagado_tipo=tipo, gmm=desglose, fraccion=fraccion,
+                          **base)]
+
+
+def clasificar_nota_suelta(cfdi, ctx, motivo):
+    """Nota de credito que no se puede restar sola: queda "Revisar"."""
+    uuid = str(cfdi.get("UUID", "")).strip().upper()
+    rubro = RUBRO_POR_USO.get(_codigo(cfdi.get("UsoCFDI")) or "", "MED")
+    total = _a_mxn(cfdi.get("Total"), cfdi.get("Tipo De Cambio", 1.0))
+    return FilaDeduccion(
+        clave=uuid, uuid=uuid, fecha=_fecha(cfdi.get("Fecha Emision")),
+        emisor=cfdi.get("Nombre Emisor") or cfdi.get("RFC Emisor") or "",
+        concepto=(cfdi.get("Conceptos") or "")[:80],
+        uso=cfdi.get("UsoCFDI") or "",
+        forma_pago=_codigo(cfdi.get("FormaDePago")) or "", pagado=-total,
+        rubro=rubro, propuesta="Revisar",
+        motivo=_con_cita(motivo, "J_NC"), pagado_tipo="nc",
+        cancelado=esta_cancelado(cfdi))
 
 
 def clasificar_nomina(llave, concepto, clave_sat, importe, patron, fecha):

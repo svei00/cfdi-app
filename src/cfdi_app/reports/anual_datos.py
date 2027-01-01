@@ -8,11 +8,12 @@ import calendar
 import datetime as _dt
 from dataclasses import dataclass, field
 
-from cfdi_app.reports import anual_clasificador, anual_parametros
+from cfdi_app.reports import (anual_clasificador, anual_otros999,
+                              anual_parametros)
 from cfdi_app.reports.anual_clasificador import normalizar
 from cfdi_app.reports.pt_recibidas import (
     _codigo, _num, es_reexpedicion, esta_cancelado, indexar_pagos_por_uuid,
-    separar_recibidas, uuids_del_lote,
+    notas_sin_relacion, separar_recibidas, uuids_del_lote,
 )
 
 # Periodicidad de pago (catalogo SAT) -> tarifa de retencion.
@@ -119,6 +120,9 @@ class DatosAnual:
     repetidos: int = 0
     sin_estado_sat: int = 0
     faltantes: int = 0      # periodos anteriores al ultimo recibo sin CFDI
+    otros999: list = field(default_factory=list)  # anual_otros999.OtroPago999
+    subsidio_causado: float = 0.0   # atributo SubsidioCausado de los recibos
+    destinos: list = field(default_factory=list)  # que paso con cada factura
 
 
 # --- Utilidades ------------------------------------------------------------
@@ -274,6 +278,10 @@ def _recibos_y_lineas(datos, parsed, sustituidos, grupos):
                 uuid, "P", clave, p.get("Concepto", ""),
                 llave_de("P", clave, p.get("Concepto")), gravado, exento,
                 gravado + exento, grupos.get(clave, "OT")))
+        if datos.recibos[-1].cuenta:
+            datos.subsidio_causado = round(datos.subsidio_causado + sum(
+                _num(x.get("SubsidioCausado"))
+                for x in registro.get("OtrosPagosDetalle") or ()), 2)
         for tipo, origen, campo in (("D", "DeduccionesDetalle", "TipoDeduccion"),
                                     ("O", "OtrosPagosDetalle", "TipoOtroPago")):
             for x in registro.get(origen) or ():
@@ -495,19 +503,9 @@ def _deducciones(datos, parsed, pagos, sustituidos):
             if fila.aviso:
                 datos.avisos.append(fila.aviso)
         _alumnos(datos, cfdi)
-    for nota in notas:
-        uuid = _uuid(nota)
-        relacionado = str(nota.get("UUID Relacion") or "").strip().upper()
-        if uuid in vistos:
-            continue
-        vistos.add(uuid)
-        if relacionado in incluidas:
-            origen = next(f for f in datos.deducciones if f.uuid == relacionado)
-            for fila in anual_clasificador.clasificar(nota, ctx, True):
-                fila.rubro, fila.propuesta = origen.rubro, origen.propuesta
-                # Resta del mismo alumno ANTES de aplicar su tope.
-                fila.curp = fila.curp or origen.curp
-                datos.deducciones.append(fila)
+    _notas_de_credito(datos, notas, notas_sin_relacion(parsed, datos.rfc),
+                      ctx, vistos, incluidas,
+                      {_uuid(c) for c in facturas})
 
     # Descuentos de nomina que pueden ser deducibles.
     contados = {r.uuid: r for r in datos.recibos if r.cuenta}
@@ -526,6 +524,71 @@ def _deducciones(datos, parsed, pagos, sustituidos):
     orden = {"Sí": 0, "Revisar": 1, "No": 2}
     datos.deducciones.sort(key=lambda f: (orden[f.propuesta], f.emisor,
                                           f.fecha or _dt.date.max))
+
+
+def _notas_de_credito(datos, ligadas, sueltas, ctx, vistos, incluidas,
+                      en_el_lote):
+    """Ninguna nota del ejercicio desaparece: resta, se excluye con motivo o
+    queda "Revisar"."""
+    netean = {id(nota) for nota in ligadas}
+    for nota in list(ligadas) + list(sueltas):
+        uuid = _uuid(nota)
+        if uuid in vistos:
+            continue
+        vistos.add(uuid)
+        relacionado = str(nota.get("UUID Relacion") or "").strip().upper()
+        liga = id(nota) in netean
+        if liga and relacionado in incluidas:
+            origen = next(f for f in datos.deducciones if f.uuid == relacionado)
+            for fila in anual_clasificador.clasificar(nota, ctx, True):
+                fila.rubro = origen.rubro
+                fila.propuesta = "No" if origen.propuesta == "No" else "Sí"
+                fila.motivo = ("Nota de crédito: resta lo que se deduzca de su "
+                               f"factura {relacionado[:8]}")
+                # Resta del mismo alumno ANTES de aplicar su tope.
+                fila.curp = fila.curp or origen.curp
+                fila.relacionado = relacionado
+                datos.deducciones.append(fila)
+            continue
+        fecha = anual_clasificador._fecha(nota.get("Fecha Emision"))
+        if not fecha or fecha.year != datos.ejercicio:
+            continue
+        if uuid in ctx.sustituidos or (liga and relacionado in en_el_lote):
+            continue    # queda como excluida en la tabla de destinos
+        motivo = ("La factura que corrige no está en este lote"
+                  if liga else "Nota de crédito sin factura relacionada")
+        fila = anual_clasificador.clasificar_nota_suelta(
+            nota, ctx, motivo + ": no se resta sola. Si corrige un gasto que "
+            "dedujiste, contesta Sí")
+        datos.deducciones.append(fila)
+
+
+def _destinos(datos, facturas):
+    """Que paso con CADA factura del lote (control de integridad)."""
+    en_tabla = {f.uuid for f in datos.deducciones if f.uuid}
+    vistos = set()
+    for cfdi in facturas:
+        uuid = _uuid(cfdi)
+        if not uuid or uuid in vistos:
+            continue
+        vistos.add(uuid)
+        motivo = ""
+        if uuid not in en_tabla:
+            fecha = anual_clasificador._fecha(cfdi.get("Fecha Emision"))
+            if str(cfdi.get("RFC Receptor") or "").upper() != datos.rfc:
+                motivo = "No es un comprobante recibido por este RFC"
+            elif cfdi.get("Tipo") == "NotaCredito":
+                motivo = ("Nota de crédito de un gasto que no está entre las "
+                          "deducciones del año")
+            elif not anual_clasificador.es_candidato(cfdi):
+                uso = cfdi.get("UsoCFDI") or "sin uso"
+                motivo = f"Uso {uso}: no es una deducción personal"
+            elif not fecha or fecha.year != datos.ejercicio:
+                motivo = "Emitido y pagado fuera del ejercicio"
+            else:
+                motivo = "No entra a las deducciones personales"
+        datos.destinos.append((uuid, cfdi.get("Nombre Emisor") or "",
+                               _num(cfdi.get("Total")), motivo))
 
 
 def _alumnos(datos, cfdi):
@@ -572,6 +635,9 @@ def preparar(parsed, rfc, ejercicio, hoy, parsed_anterior=(), parametros=None):
     for patron in sorted({r.rfc_patron for r in datos.recibos if r.cuenta}):
         _pendientes_de_patron(datos, patron, previos)
     datos.eventos.sort(key=lambda e: (e.fecha, e.clave))
+    _destinos(datos, facturas)
+    datos.otros999 = anual_otros999.reunir(datos.recibos, datos.lineas,
+                                           normalizar)
 
     vistos = set()
     for registro in nomina + facturas + pagos:

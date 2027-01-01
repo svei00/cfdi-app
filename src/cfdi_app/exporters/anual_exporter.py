@@ -20,6 +20,7 @@ from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
+from cfdi_app.exporters import anual_exporter_pendientes
 from cfdi_app.exporters import estilo_marca as est
 from cfdi_app.reports import anual_motor, anual_reglas
 
@@ -568,6 +569,7 @@ class _Escritor:
                     c.number_format = "@"
         self._tabla(ws, "tblAnNom", 9, 18, enc_nom, max(1, len(lineas)))
         ws.freeze_panes = "B10"
+        anual_exporter_pendientes.bloque_destinos(self, ws, ws.max_row + 3)
 
     def _tabla(self, ws, nombre, fila_enc, col, encabezados, filas):
         est.encabezado(ws, fila_enc, encabezados, col, est.BLUE, ajustar=False)
@@ -996,7 +998,9 @@ class _Escritor:
                 ("an_PersLentes", "Personas con lentes graduados", "0"),
                 ("an_OtrosExentos", "¿Otros ingresos exentos que informar? "
                  "(viáticos, venta de casa, herencia, premios)", None),
-                ("an_PlanPatronal", "¿El patrón tiene plan de pensiones?", None)):
+                ("an_PlanPatronal", "¿El patrón tiene plan de pensiones?", None),
+                ("an_SubsidioCap", "Subsidio para el empleo según constancia o "
+                 "visor (sustituye al de los CFDI)", est.DINERO)):
             fila += 1
             est.celda(ws, f"A{fila}", texto)
             ws[f"A{fila}"].alignment = Alignment(wrap_text=True, vertical="top")
@@ -1006,6 +1010,12 @@ class _Escritor:
             self.nombrar("anin_" + clave[3:], ws, "B", fila)
             if formato is None:
                 self.lista(ws, '"Sí,No"', [f"B{fila}"])
+        fila += 1
+        est.celda(ws, f"A{fila}", "Subsidio causado según tus CFDI")
+        est.celda(ws, f"B{fila}", self.datos.subsidio_causado, est.DINERO)
+        self.nombrar("an_SubsidioCFDI", ws, "B", fila)
+        self.fundamento(ws, f"C{fila}", "J_SUBSIDIO")
+        fila = anual_exporter_pendientes.bloque_999(self, ws, fila + 2)
         previo = self._resumen_previo()
         if previo:
             est.nota(ws, fila + 2, previo, alto=26, color=est.GRAY_TEXT)
@@ -1090,7 +1100,31 @@ class _Escritor:
 
         fin_alumnos = self._alumnos(ws)
         self._rubros(ws, fin_alumnos + 3)
+        self._desgloses(ws, filas)
         ws.freeze_panes = "C11"
+
+    def _desgloses(self, ws, filas):
+        """Seguro medico por concepto y notas de credito: bloques aparte y las
+        formulas de "Se deduce" que dependen de ellos."""
+        pendientes = anual_exporter_pendientes
+        tabla = [(11 + i, d) for i, d in enumerate(filas)]
+        inicio = self.fin_rubros + 3
+        ws.column_dimensions["AC"].width = 52
+        for f, celda in pendientes.bloque_gmm(self, ws, tabla, inicio).items():
+            ws[f"O{f}"] = (f'=IF(P{f}="Cancelado",0,IF(L{f}<>"",L{f},'
+                           f'IF(J{f}="Sí",{celda},IF(J{f}="No",0,'
+                           f'IF(H{f}="Sí",{celda},0)))))')
+            inicio = max(inicio, ws[celda].row + 3)
+        pendientes.bloque_notas(self, ws, tabla, inicio)
+        origen = {(d.uuid, d.curp): f for f, d in tabla
+                  if d.pagado_tipo != "nc"}
+        for f, d in tabla:
+            if not d.relacionado:
+                continue
+            ws[f"O{f}"] = pendientes.formula_nota_ligada(f, d, tabla)
+            fila_factura = origen.get((d.relacionado, d.curp))
+            if fila_factura:
+                ws[f"N{f}"] = f'=IF(K{f}="",N{fila_factura},K{f})'
 
     def _formula_pagado(self, d, f, inv, pag, anio):
         if d.pagado_tipo == "nomina":
@@ -1168,7 +1202,8 @@ class _Escritor:
                     f'tblAnDed[CURP alumno],"")+SUMIFS(an_OtrasImp,an_OtrasRub,'
                     f"V{fila})+SUM(an_ColAlumnos)")
             else:
-                permitido = f'=IF(Y{fila}="",X{fila},MIN(X{fila},Y{fila}))'
+                permitido = (f'=MAX(0,IF(Y{fila}="",X{fila},'
+                             f"MIN(X{fila},Y{fila})))")
             for col, v, formato in (
                     ("V", codigo, None), ("W", texto, None),
                     ("X", "=" + suma, est.DINERO),
@@ -1178,6 +1213,7 @@ class _Escritor:
                 est.celda(ws, f"{col}{fila}", v, formato)
             self.fundamento(ws, f"AB{fila}", regla)
         est.bandas(ws, cab + 1, fila, 22, 28, "V")
+        self.rubro_rango = (cab + 1, fila)
 
         rango = lambda col: f"{col}{cab + 1}:{col}{fila}"    # noqa: E731
         resumen = (
@@ -1200,7 +1236,7 @@ class _Escritor:
             ("an_PorRevisar", "Todavía por revisar (no suma)",
              '=SUMPRODUCT((tblAnDed[Propuesta]="Revisar")*'
              '(tblAnDed[¿Deducible?]="")*(tblAnDed[Importe a considerar]="")*'
-             '(tblAnDed[Estado SAT]<>"Cancelado")*tblAnDed[Pagado])', None),
+             '(tblAnDed[Estado SAT]<>"Cancelado")*ABS(tblAnDed[Pagado]))', None),
         )
         fila += 1
         for nombre, texto, formula, regla in resumen:
@@ -1211,6 +1247,7 @@ class _Escritor:
             if regla:
                 self.fundamento(ws, f"AB{fila}", regla)
             self.nombrar(nombre, ws, "Z", fila)
+        self.fin_rubros = fila
 
     # ======================================================================
     # Anual Cálculo
@@ -1241,7 +1278,7 @@ class _Escritor:
              "PERD_SUELDO", None, None,
              "=MIN(an_DivAcum,MAX(0,an_PerdTot-an_RealTot))"),
             ("an_OtrosIng", "(+)", "Otros ingresos acumulables", "ORDEN", None,
-             None, "=N(anin_OtrosIng)"),
+             None, '=N(anin_OtrosIng)+SUMIFS(an_999Imp,an_999Dec,"Acumulable")'),
             ("an_Acum", "(=)", "Ingresos acumulables", "ORDEN", None, None,
              "=an_SueldoAcum+an_IntAcum+an_DivAcum-an_PerdDiv+an_OtrosIng"),
             ("", "(−)", "Deducciones personales", "GLOB_PCT", None, None,
@@ -1271,8 +1308,11 @@ class _Escritor:
              "=N(anin_PagProv)"),
             ("an_AcrDiv", "(−)", "ISR acreditable por dividendos", "TASA_PM",
              None, None, "=an_DivISR"),
+            ("an_Subsidio", "(−)", "Subsidio para el empleo", "J_SUBSIDIO",
+             None, None, '=MIN(an_ISR,IF(anin_SubsidioCap="",an_SubsidioCFDI,'
+             "N(anin_SubsidioCap)))"),
             ("an_Acred", "(=)", "Total acreditable", "ACREDITA", None, None,
-             "=an_RetSue+an_RetInt+an_PagProv+an_AcrDiv"),
+             "=an_RetSue+an_RetInt+an_PagProv+an_AcrDiv+an_Subsidio"),
             ("an_Neto", "", "", "REDONDEO", None, None, "=an_ISR-an_Acred"),
         )
         fila = 9
@@ -1389,6 +1429,9 @@ class _Escritor:
                               "=an_IntISR", esperado, "15%"))
         controles.append(("Pagos por separación (falta cálculo del art. 95)",
                           "=an_SepPagado", 0, 0))
+        integridad = anual_exporter_pendientes.control_integridad(self)
+        if integridad:
+            controles.append(integridad)
         fila = cab
         for texto, valor, esperado, tolerancia in controles:
             fila += 1
@@ -1416,10 +1459,23 @@ class _Escritor:
     def _avisos(self, ws, inicio):
         est.etiqueta(ws, f"A{inicio}", "Avisos")
         fila = inicio
-        for aviso in self.datos.avisos or ["Sin avisos."]:
+        for aviso in self.datos.avisos:
             fila += 1
             est.nota(ws, fila, aviso, "B", "H",
                      14 if len(aviso) < 110 else 28, "000000")
+        # "Sin avisos" solo cuando de verdad no queda nada por decidir.
+        fila += 1
+        vacio = "" if self.datos.avisos else "Sin avisos."
+        est.nota(ws, fila, '=IF(an_nPendientes>0,"Por decidir: "&an_nPendientes'
+                 '&" (ver Anual Deducciones y Anual Capturas).",'
+                 f'"{vacio}")', "B", "H", 14, "000000")
+        fila += 1
+        est.celda(ws, f"B{fila}", "Renglones por decidir")
+        est.celda(ws, f"E{fila}", '=SUMPRODUCT((tblAnDed[Propuesta]="Revisar")*'
+                  '(tblAnDed[¿Deducible?]="")*(tblAnDed[Importe a considerar]'
+                  '="")*(tblAnDed[Estado SAT]<>"Cancelado"))+COUNTIFS('
+                  'an_999Prop,"Revisar",an_999Dec,"")', "0")
+        self.nombrar("an_nPendientes", ws, "E", fila)
 
     # ======================================================================
     # Anual PPR
@@ -1810,8 +1866,9 @@ class _Escritor:
             f'tblAnRec[Cuenta],"Sí")&". Pagos estimados: {len(datos.eventos)}."',
             '="Deducciones por revisar: "&' + _pesos("an_PorRevisar")
             + '&" (no suman hasta que se contesten)."',
-            '=IF(an_nRevisar=0,"Controles: todo cuadra.","Controles por revisar '
-            'en Anual Cálculo: "&an_nRevisar)',
+            '=IF(an_nRevisar>0,"Controles por revisar en Anual Cálculo: "'
+            '&an_nRevisar,IF(an_nPendientes>0,"Quedan "&an_nPendientes&'
+            '" renglones por decidir.","Controles: todo cuadra."))',
             f"Cifras y leyes: {self.par.origen}.",
         )
         for i, texto in enumerate(bases):

@@ -5,8 +5,10 @@ Es puro (no lee ni escribe archivos). Lo usan las pruebas, que comparan cada
 resultado contra lo que Excel calcula, y el panel para el renglon de
 resultado. El libro NO depende de estos numeros: lleva formulas.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
+
+from cfdi_app.reports import anual_otros999
 
 RUBROS = (
     # codigo, descripcion, entra al tope global, regla que lo fundamenta
@@ -293,11 +295,46 @@ def se_deduce(fila, capturado):
         return rubro, 0.0
     if importe not in (None, ""):
         return rubro, num(importe)
+    # En seguro medico solo cuenta la parte que es prima.
+    deducible = fila.pagado
+    if fila.fraccion != 1.0:
+        deducible = redondear(fila.pagado * fila.fraccion, 2)
     if respuesta == "Sí":
-        return rubro, fila.pagado
+        return rubro, deducible
     if respuesta == "No":
         return rubro, 0.0
-    return rubro, fila.pagado if fila.propuesta == "Sí" else 0.0
+    return rubro, deducible if fila.propuesta == "Sí" else 0.0
+
+
+def _importes_deducidos(datos, entradas):
+    """{indice de fila: (rubro, importe)}. Una nota de credito ligada resta
+    de su factura solo hasta lo que de ella se deduce: nunca queda en negativo."""
+    salida, disponible = {}, {}
+    ligadas = []
+    for i, fila in enumerate(datos.deducciones):
+        capturado = entradas.deducciones.get(fila.clave, {})
+        if fila.relacionado:
+            ligadas.append((i, fila, capturado))
+            continue
+        salida[i] = se_deduce(fila, capturado)
+        if fila.uuid and fila.pagado_tipo != "nc":
+            llave = (fila.uuid, fila.curp)
+            disponible[llave] = disponible.get(llave, 0.0) + salida[i][1]
+    for i, nota, capturado in ligadas:
+        rubro = capturado.get("rubro") or nota.rubro
+        importe = capturado.get("importe")
+        llave = (nota.relacionado, nota.curp)
+        if nota.cancelado:
+            valor = 0.0
+        elif importe not in (None, ""):
+            valor = num(importe)
+        elif capturado.get("deducible") == "No":
+            valor = 0.0
+        else:
+            valor = -min(abs(nota.pagado), max(0.0, disponible.get(llave, 0.0)))
+        disponible[llave] = disponible.get(llave, 0.0) + valor
+        salida[i] = (rubro, valor)
+    return salida
 
 
 def _deducciones(datos, entradas, res):
@@ -305,16 +342,17 @@ def _deducciones(datos, entradas, res):
     sumas = {codigo: 0.0 for codigo in CODIGOS_RUBRO}
     por_revisar = gasto = 0.0
     alumnos = {}
-    for fila in datos.deducciones:
+    deducidos = _importes_deducidos(datos, entradas)
+    for i, fila in enumerate(datos.deducciones):
         capturado = entradas.deducciones.get(fila.clave, {})
-        rubro, importe = se_deduce(fila, capturado)
+        rubro, importe = deducidos[i]
         res.deducciones[fila.clave] = (rubro, importe)
         if fila.fuente == "factura" and not fila.cancelado:
             gasto += fila.pagado
         if (fila.propuesta == "Revisar" and not capturado.get("deducible")
                 and capturado.get("importe") in (None, "")
                 and not fila.cancelado):
-            por_revisar += fila.pagado
+            por_revisar += abs(fila.pagado)
         if rubro == "COL" and fila.curp:
             alumnos[fila.curp] = alumnos.get(fila.curp, 0.0) + importe
         elif rubro in sumas:
@@ -347,6 +385,7 @@ def _deducciones(datos, entradas, res):
     for codigo, _desc, en_tope, _regla in RUBROS:
         suma = sumas[codigo]
         permitido = min(suma, topes[codigo]) if codigo in topes else suma
+        permitido = max(0.0, permitido)
         if codigo == "COL":
             suma = sumas["COL"] + sum(a[0] for a in res.alumnos.values())
             permitido = sumas["COL"] + col_alumnos
@@ -412,6 +451,18 @@ def _ppr(datos, entradas, res):
 
 
 # --- Cadena completa -------------------------------------------------------
+def efecto_en_saldo(datos, entradas, **cambios):
+    """Cuanto cambia an_Neto si se aplican `cambios` a una copia de las capturas.
+
+    `cambios` son diccionarios que se mezclan: deducciones={...}, otros999={...}
+    """
+    copia = replace(entradas, **{
+        nombre: {**getattr(entradas, nombre), **valor}
+        for nombre, valor in cambios.items()})
+    return redondear(calcular(datos, copia)["an_Neto"]
+                     - calcular(datos, entradas)["an_Neto"], 2)
+
+
 def calcular(datos, entradas):
     res = Resultado()
     n = res.nombres
@@ -429,7 +480,9 @@ def calcular(datos, entradas):
     n["an_Exento"] = _exentos(datos, entradas, res)
     n["an_SueldoAcum"] = n["an_Sueldos"] - n["an_Exento"]
     _capital(datos, entradas, res)
-    n["an_OtrosIng"] = num(entradas.escalares.get("an_OtrosIng"))
+    n["an_Otros999"] = anual_otros999.total_acumulable(datos, entradas)
+    n["an_OtrosIng"] = (num(entradas.escalares.get("an_OtrosIng"))
+                        + n["an_Otros999"])
     n["an_Acum"] = (n["an_SueldoAcum"] + n["an_IntAcum"] + n["an_DivAcum"]
                     - n["an_PerdDiv"] + n["an_OtrosIng"])
     n["an_IngTotal"] = (n["an_Sueldos"] + n["an_IntAcum"] + n["an_DivAcum"]
@@ -442,8 +495,14 @@ def calcular(datos, entradas):
                       + sum(e["isr"] for e in res.eventos.values())
                       + sum(m["isr"] for m in manuales))
     n["an_PagProv"] = num(entradas.escalares.get("an_PagProv"))
+    # Subsidio (decreto 01-05-2024, art. Tercero): se acredita contra el
+    # impuesto del ejercicio sin excederlo. La captura sustituye a los CFDI.
+    capturado = entradas.escalares.get("an_SubsidioCap")
+    subsidio = (datos.subsidio_causado if capturado in (None, "")
+                else num(capturado))
+    n["an_Subsidio"] = min(subsidio, n["an_ISR"])
     n["an_Acred"] = (n["an_RetSue"] + n["an_RetInt"] + n["an_PagProv"]
-                     + n["an_AcrDiv"])
+                     + n["an_AcrDiv"] + n["an_Subsidio"])
     n["an_Neto"] = n["an_ISR"] - n["an_Acred"]
     n["an_RetEfec"] = n["an_RetSue"] + n["an_RetInt"] + n["an_PagProv"]
     n["an_Cargo"] = max(0.0, n["an_Neto"])

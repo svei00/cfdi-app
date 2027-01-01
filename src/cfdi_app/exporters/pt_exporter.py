@@ -13,6 +13,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from cfdi_app.exporters import pt_exporter_notas
 from cfdi_app.reports import pt_emitidas as pte
 from cfdi_app.reports import pt_recibidas as pt
 
@@ -490,8 +491,13 @@ def escribir_hojas_pt_recibidas(workbook, invoice_data_list, pagos_data_list,
     facturas, notas = pt.separar_recibidas(parsed, rfc_sujeto)
     reps = [p for p in (pagos_data_list or []) if pt._es_recibida(p, rfc_sujeto)]
     sin_verificar = pt.estatus_sin_verificar(facturas + notas + reps)
-    _escribir_resumen(workbook.create_sheet(HOJA_RESUMEN), resumen, sin_verificar)
-    _escribir_detalle(workbook.create_sheet(HOJA_DETALLE), detalle, sin_verificar)
+    notas_lista = pt_exporter_notas.filas(parsed, rfc_sujeto)
+    hoja_resumen = workbook.create_sheet(HOJA_RESUMEN)
+    _escribir_resumen(hoja_resumen, resumen, sin_verificar)
+    pt_exporter_notas.escribir_aviso(hoja_resumen, notas_lista)
+    hoja_detalle = workbook.create_sheet(HOJA_DETALLE)
+    _escribir_detalle(hoja_detalle, detalle, sin_verificar)
+    pt_exporter_notas.escribir_lista(hoja_detalle, notas_lista)
     _escribir_fundamentos(workbook.create_sheet(HOJA_FUNDAMENTOS))
     return True
 

@@ -627,6 +627,18 @@ def separar_recibidas(parsed_data_list, rfc_sujeto):
     return facturas, notas_credito
 
 
+def notas_sin_relacion(parsed_data_list, rfc_sujeto):
+    """Las notas de credito recibidas que separar_recibidas NO netea (sin UUID
+    relacionado o con otro tipo de relacion). No se restan solas, pero tampoco
+    pueden desaparecer: el papel las muestra para que alguien las revise."""
+    _, netean = separar_recibidas(parsed_data_list, rfc_sujeto)
+    ya_incluidas = {id(nota) for nota in netean}
+    return [cfdi for cfdi in parsed_data_list or []
+            if cfdi.get("CFDI_Type") == "Invoice"
+            and cfdi.get("Tipo") == "NotaCredito"
+            and _es_recibida(cfdi, rfc_sujeto) and id(cfdi) not in ya_incluidas]
+
+
 # --- Constructores del papel de trabajo ------------------------------------
 
 def _rep_huerfanos(pagos_data, facturas, rfc_sujeto):

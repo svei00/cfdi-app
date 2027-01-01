@@ -19,7 +19,7 @@ VERSION = 1
 ESCALARES = ("an_Meta", "an_Plan", "an_Plan185", "an_AjRet", "an_OtrosIng",
              "an_PagProv", "an_AcumAnt", "an_Domingos", "an_AniosSep",
              "an_PersLentes", "an_NComp", "an_FactorPend", "an_OtrosExentos",
-             "an_PlanPatronal")
+             "an_PlanPatronal", "an_SubsidioCap")
 TABLAS = ("intereses", "perdidas", "dividendos", "otras")
 
 
@@ -39,6 +39,7 @@ class Entradas:
     tablas: dict = field(default_factory=_tablas_vacias)
     sat: dict = field(default_factory=dict)          # "Segun el SAT"
     huerfanas: dict = field(default_factory=dict)
+    otros999: dict = field(default_factory=dict)     # llave -> decision
     ultimo_libro: str = ""
     actualizado: str = ""
 
@@ -60,7 +61,8 @@ def cargar(rfc, ejercicio):
         logger.warning("Capturas ilegibles: %s", ruta(rfc, ejercicio))
         return vacias
     for nombre in ("escalares", "deducciones", "eventos", "lineas", "manuales",
-                   "sat", "huerfanas", "ultimo_libro", "actualizado"):
+                   "sat", "huerfanas", "otros999", "ultimo_libro",
+                   "actualizado"):
         if isinstance(datos.get(nombre), type(getattr(vacias, nombre))):
             setattr(vacias, nombre, datos[nombre])
     if isinstance(datos.get("tablas"), dict):
@@ -153,7 +155,7 @@ def cosechar(ruta_libro, rfc, ejercicio):
             or _valor(libro, "an_Ejercicio") != ejercicio):
         return None
     hallado = {"escalares": {}, "sat": {}, "tablas": {}, "deducciones": {},
-               "eventos": {}, "lineas": {}, "manuales": None}
+               "eventos": {}, "lineas": {}, "otros999": {}, "manuales": None}
     for clave in ESCALARES:
         if "anin_" + clave[3:] in libro.defined_names:
             hallado["escalares"][clave] = _valor(libro, "anin_" + clave[3:])
@@ -184,6 +186,11 @@ def cosechar(ruta_libro, rfc, ejercicio):
             hallado["lineas"][f"{fila['Evento']}|{fila.get('Llave')}"] = _capturado(
                 {"gravado": fila.get("Gravado a usar"),
                  "exento": fila.get("Exento a usar")})
+    otros = _destino(libro, "anin_Otros999")
+    for fila in _filas(otros) if otros is not None else ():
+        if fila.get("Llave"):
+            hallado["otros999"][fila["Llave"]] = _capturado(
+                {"decision": fila.get("¿Acumulable?")})
     for hoja in libro.worksheets:
         if "tblAnDed" not in hoja.tables:
             continue
@@ -199,7 +206,8 @@ def cosechar(ruta_libro, rfc, ejercicio):
 
 def fusionar(entradas, hallado):
     """El libro manda sobre lo que contiene; lo demas se conserva."""
-    for nombre in ("escalares", "sat", "deducciones", "eventos", "lineas"):
+    for nombre in ("escalares", "sat", "deducciones", "eventos", "lineas",
+                   "otros999"):
         guardado = getattr(entradas, nombre)
         for clave, valor in hallado[nombre].items():
             if valor in (None, "", {}):
