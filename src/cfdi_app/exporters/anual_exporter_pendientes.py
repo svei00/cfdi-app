@@ -102,13 +102,13 @@ def bloque_gmm(escritor, ws, filas_tabla, inicio):
 
 
 def bloque_notas(escritor, ws, filas_tabla, inicio):
-    """Notas de credito sin factura ligada, con su efecto en el saldo."""
+    """Notas de credito que no se restan solas, con su efecto en el saldo."""
     sueltas = [(f, d) for f, d in filas_tabla
                if d.pagado_tipo == "nc" and not d.relacionado]
     if not sueltas:
         return
-    est.etiqueta(ws, f"V{inicio}", "E. Notas de crédito sin factura "
-                 "relacionada (no se restan solas)")
+    est.etiqueta(ws, f"V{inicio}", "E. Notas de crédito que no se restan "
+                 "solas (ver el motivo en Anual Deducciones)")
     est.encabezado(ws, inicio + 1, ENC_NC, 22)
     primero, ultimo = escritor.rubro_rango
     codigos = f"$V${primero}:$V${ultimo}"

@@ -627,6 +627,14 @@ def separar_recibidas(parsed_data_list, rfc_sujeto):
     return facturas, notas_credito
 
 
+def facturas_relacionadas(cfdi):
+    """Los UUID que un CFDI dice relacionar, sin repetir y en mayusculas.
+
+    CFDI 3.3 y registros viejos no traen la lista: se usa el primero."""
+    lista = cfdi.get("UUIDs Relacionados") or [cfdi.get("UUID Relacion")]
+    return [u for u in (str(x or "").strip().upper() for x in lista) if u]
+
+
 def notas_sin_relacion(parsed_data_list, rfc_sujeto):
     """Las notas de credito recibidas que separar_recibidas NO netea (sin UUID
     relacionado o con otro tipo de relacion). No se restan solas, pero tampoco

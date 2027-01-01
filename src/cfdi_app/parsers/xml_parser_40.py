@@ -236,6 +236,12 @@ def _extract_tipo_relacion(root, data, namespaces):
     cfdi_relacionados = root.find("cfdi:CfdiRelacionados", namespaces)
     data["Tipo Relacion"] = cfdi_relacionados.get(
         "TipoRelacion", "").strip() if cfdi_relacionados is not None else None
+    # "UUID Relacion" es solo el primero. La lista completa es un campo
+    # INTERNO (no va al Excel): sirve para saber si una nota de credito
+    # ampara varias facturas.
+    uuids = [x.get("UUID", "").strip().upper()
+             for x in root.findall(".//cfdi:CfdiRelacionado", namespaces)]
+    data["UUIDs Relacionados"] = list(dict.fromkeys(u for u in uuids if u))
 
 
 def _extract_conceptos_detalle(root, namespaces):

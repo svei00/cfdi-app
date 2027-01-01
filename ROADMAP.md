@@ -537,6 +537,10 @@ el botón "Guardar Excel…" lo use después; poner refs a None en el slot de
 > **D94** (2026-12-31, aviso al cerrar el año). Del 16 de enero en adelante no se
 > estima nada; si los recibos de un patrón no llegan al 31 de diciembre se avisa.
 > No se suma ningún importe.
+>
+> **D95** (2026-12-31, notas de crédito de varias facturas). El XML no dice
+> cuánto toca a cada una. En la anual quedan en "Revisar" sin restarse; en
+> PT-Recibidas se restan completas (el resumen suma por mes) y se marcan.
 
 ## 8. Instrucciones para modelos constructores (de cualquier fase)
 

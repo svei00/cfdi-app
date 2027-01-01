@@ -77,3 +77,16 @@ celdas de captura se pierde al regenerar: sacar copia antes.
 
 El documento de cierre tiene datos de un cliente y queda fuera del repo, junto a
 los libros.
+
+## 2026-12-31 — Notas de crédito que amparan varias facturas
+
+| # | Qué se hizo | Por qué | Si falla, revisar |
+|---|---|---|---|
+| 1 | `parsers/xml_parser_40.py` guarda todos los relacionados en un campo interno | Solo se leía el primero | `INTERNAL_ONLY_FIELDS`: si saliera del Excel, se moverían las columnas de `Nomina` |
+| 2 | `reports/anual_datos._nota_de_varias_facturas`: queda "Revisar" (D95) | Restaba hasta lo de la primera factura y el resto se perdía | `pt_recibidas.facturas_relacionadas`; si ninguna factura se deduce, no aparece |
+| 3 | `exporters/pt_exporter_notas.py` las marca y lista todos los UUID | El resumen mensual sí debe restarlas completas | El aviso bajo el resumen |
+| 4 | `tests/test_anual_nc_varias.py` | Cubre anual, papel de trabajo y lector | Datos inventados |
+
+Las hojas `Invoices`, `Pagos` y `Nomina` de 2026 salen iguales que antes. En
+CFDI 3.3 se sigue leyendo solo el primer relacionado. PT-Emitidas no cambió:
+suma las notas por mes.

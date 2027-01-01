@@ -273,6 +273,10 @@ en `Clase` el nombre del nodo, en `Dato` el atributo y en `Valor` su contenido;
    lista completa.
 5. `Complementos` y `Nomina_Detalle`.
 
+Hecho el 2026-12-31 (D95): la anual y PT-Recibidas ya leen todos los
+relacionados y marcan las notas de varias facturas. La hoja `Relacionados` sigue
+sin construirse.
+
 Decisiones para Svei:
 
 - Si las hojas nuevas van en la edición Lite o solo en Pro. Recomendación:

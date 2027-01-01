@@ -377,6 +377,8 @@ INTERNAL_ONLY_FIELDS = [
     "DeduccionesDetalle",
     "OtrosPagosDetalle",
     "IncapacidadesDetalle",
+    # Todos los UUID de CfdiRelacionados (ver facturas_relacionadas).
+    "UUIDs Relacionados",
     # F2.10 (D49): detalle por carga del complemento EstadoDeCuentaCombustible
     # (None si el CFDI no lo trae). Lo consume el reporte de Desglose.
     "EstadoCuentaCombustible",

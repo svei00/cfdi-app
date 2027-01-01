@@ -12,8 +12,9 @@ from cfdi_app.reports import (anual_clasificador, anual_otros999,
                               anual_parametros)
 from cfdi_app.reports.anual_clasificador import normalizar
 from cfdi_app.reports.pt_recibidas import (
-    _codigo, _num, es_reexpedicion, esta_cancelado, indexar_pagos_por_uuid,
-    notas_sin_relacion, separar_recibidas, uuids_del_lote,
+    _codigo, _num, es_reexpedicion, esta_cancelado, facturas_relacionadas,
+    indexar_pagos_por_uuid, notas_sin_relacion, separar_recibidas,
+    uuids_del_lote,
 )
 
 # Periodicidad de pago (catalogo SAT) -> tarifa de retencion.
@@ -557,6 +558,11 @@ def _notas_de_credito(datos, ligadas, sueltas, ctx, vistos, incluidas,
         vistos.add(uuid)
         relacionado = str(nota.get("UUID Relacion") or "").strip().upper()
         liga = id(nota) in netean
+        facturas = facturas_relacionadas(nota)
+        if liga and len(facturas) > 1:
+            _nota_de_varias_facturas(datos, nota, facturas, ctx, incluidas,
+                                     en_el_lote)
+            continue
         if liga and relacionado in incluidas:
             origen = next(f for f in datos.deducciones if f.uuid == relacionado)
             for fila in anual_clasificador.clasificar(nota, ctx, True):
@@ -580,6 +586,28 @@ def _notas_de_credito(datos, ligadas, sueltas, ctx, vistos, incluidas,
             nota, ctx, motivo + ": no se resta sola. Si corrige un gasto que "
             "dedujiste, contesta Sí")
         datos.deducciones.append(fila)
+
+
+def _nota_de_varias_facturas(datos, nota, facturas, ctx, incluidas,
+                             en_el_lote):
+    """El XML no dice cuanto toca a cada factura: queda "Revisar" y no se resta
+    sola. Si ninguna es deduccion y todas estan en el lote, no afecta."""
+    if _uuid(nota) in ctx.sustituidos:
+        return
+    deducidas = [u for u in facturas if u in incluidas]
+    fecha = anual_clasificador._fecha(nota.get("Fecha Emision"))
+    if not deducidas:
+        if (not fecha or fecha.year != datos.ejercicio
+                or all(u in en_el_lote for u in facturas)):
+            return
+    fila = anual_clasificador.clasificar_nota_suelta(
+        nota, ctx, f"Ampara {len(facturas)} facturas y el XML no dice cuánto "
+        "toca a cada una: no se resta sola. Si la contestas Sí, se resta "
+        "completa; si no, pon el importe")
+    if deducidas:   # mismo rubro y alumno que la primera que si se deduce
+        origen = next(f for f in datos.deducciones if f.uuid == deducidas[0])
+        fila.rubro, fila.curp = origen.rubro, origen.curp
+    datos.deducciones.append(fila)
 
 
 def _destinos(datos, facturas):

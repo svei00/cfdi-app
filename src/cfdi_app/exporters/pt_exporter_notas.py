@@ -19,8 +19,12 @@ def filas(parsed, rfc_sujeto):
     sueltas = pt.notas_sin_relacion(parsed, rfc_sujeto)
     salida = []
     for nota, liga in [(n, True) for n in netean] + [(n, False) for n in sueltas]:
+        relacionadas = pt.facturas_relacionadas(nota)
         if pt.esta_cancelado(nota):
             restada = "Cancelada: no cuenta"
+        elif liga and len(relacionadas) > 1:
+            # El resumen suma por mes, asi que la nota completa si se resta.
+            restada = f"Sí, ampara {len(relacionadas)} facturas: revisar"
         elif liga:
             restada = "Sí"
         else:
@@ -29,18 +33,25 @@ def filas(parsed, rfc_sujeto):
         salida.append((
             str(nota.get("UUID", "")).upper(), nota.get("Fecha Emision", ""),
             nota.get("Nombre Emisor") or nota.get("RFC Emisor") or "", total,
-            nota.get("UUID Relacion") or "", restada))
+            ", ".join(relacionadas), restada))
     return salida
 
 
 def aviso_resumen(notas):
-    """Texto para el resumen mensual, o "" si todas se restaron."""
+    """Texto para el resumen mensual, o "" si no hay nada que revisar."""
+    textos = []
     sueltas = [n for n in notas if n[5].startswith("No")]
-    if not sueltas:
-        return ""
-    total = sum(n[3] for n in sueltas)
-    return (f"{len(sueltas)} nota(s) de crédito por ${total:,.2f} sin factura "
-            "relacionada no están restadas: revísalas en el detalle.")
+    if sueltas:
+        textos.append(
+            f"{len(sueltas)} nota(s) de crédito por ${sum(n[3] for n in sueltas):,.2f} "
+            "sin factura relacionada no están restadas: revísalas en el detalle.")
+    varias = [n for n in notas if n[5].endswith("revisar") and n[5].startswith("Sí")]
+    if varias:
+        textos.append(
+            f"{len(varias)} nota(s) de crédito por ${sum(n[3] for n in varias):,.2f} "
+            "amparan varias facturas y se restaron completas: revisa que todas "
+            "sean deducibles.")
+    return " ".join(textos)
 
 
 def escribir_lista(ws, notas):
