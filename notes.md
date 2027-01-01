@@ -62,3 +62,18 @@ Solo revisión y diseño, sin cambios de código. Hallazgos y diseño del Excel 
 Pendiente de decidir: construir el diseño (hojas nuevas) y marcar las notas de
 crédito que amparan varias facturas. Hoy solo se lee la primera: la anual resta
 hasta lo que se deduce de esa factura y el resto se pierde sin aviso.
+
+## 2026-12-31 — Anual: aviso de último recibo faltante y cierre
+
+| # | Qué se hizo | Por qué | Si falla, revisar |
+|---|---|---|---|
+| 1 | `reports/anual_datos._avisar_final_sin_recibos` | Del 16 de enero en adelante ya no se estima y un recibo faltante al final pasaba sin aviso, con el saldo incompleto (D94) | El corte está en `preparar` (`modo`); el aviso usa el último recibo ordinario del patrón y su periodicidad. Si el patrón dejó de pagar a media año, el aviso también sale |
+| 2 | `tests/test_anual_cierre_anio.py` | Cubre enero sin la última quincena, año completo y proyección | Datos de `tests/anual_sintetico.py` |
+
+Comprobado antes de que entren los recibos de diciembre: las hojas `Invoices`,
+`Pagos` y `Nomina` salen iguales con el código anterior y el actual, y regenerar
+una anual conserva lo capturado (probado sobre copias). Lo escrito fuera de las
+celdas de captura se pierde al regenerar: sacar copia antes.
+
+El documento de cierre tiene datos de un cliente y queda fuera del repo, junto a
+los libros.

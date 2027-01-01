@@ -533,6 +533,10 @@ el botón "Guardar Excel…" lo use después; poner refs a None en el slot de
 > lo que dicen los CFDI. En la proyección de pagos pendientes la retención sigue
 > sin restar subsidio; el saldo anual no cambia, porque retención más subsidio
 > es la misma tarifa.
+>
+> **D94** (2026-12-31, aviso al cerrar el año). Del 16 de enero en adelante no se
+> estima nada; si los recibos de un patrón no llegan al 31 de diciembre se avisa.
+> No se suma ningún importe.
 
 ## 8. Instrucciones para modelos constructores (de cualquier fase)
 

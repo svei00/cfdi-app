@@ -399,6 +399,8 @@ def _pendientes_de_patron(datos, rfc, previos):
             esperado = siguiente_periodo(esperado, periodicidad)
 
     if datos.modo == "cerrado" or (corte - ultimo_fin).days > _DIAS_PATRON_ACTIVO:
+        # Aqui ya no se estima nada, asi que al menos se avisa.
+        _avisar_final_sin_recibos(datos, patron, periodicidad, ultimo_fin)
         return
     if not tarifa:
         datos.avisos.append(
@@ -440,6 +442,23 @@ def _pendientes_de_patron(datos, rfc, previos):
     if not any(x.uuid in uuids and x.tipo == "P" and x.clave == "002"
                for x in datos.lineas):
         _aguinaldo(datos, rfc, patron, diario, contados)
+
+
+def _avisar_final_sin_recibos(datos, patron, periodicidad, ultimo_fin):
+    """Avisa si los recibos de `patron` no llegan al 31 de diciembre.
+
+    Pasa en enero cuando falta descargar la ultima quincena: el saldo se ve
+    completo y no lo esta. No suma nada; tambien sale si la persona dejo ese
+    trabajo, y por eso el aviso lo pregunta.
+    """
+    if periodicidad not in _PERIODICIDAD:
+        return
+    siguiente = siguiente_periodo(ultimo_fin, periodicidad)
+    if not siguiente or siguiente > _dt.date(datos.ejercicio, 12, 31):
+        return
+    datos.avisos.append(
+        f"No hay recibos de {patron} después del {ultimo_fin:%d/%m/%Y}. Si "
+        "seguías trabajando ahí, descárgalos: sin ellos el saldo está incompleto.")
 
 
 def _aguinaldo(datos, rfc, patron, diario, contados):
